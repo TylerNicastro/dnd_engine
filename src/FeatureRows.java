@@ -124,6 +124,7 @@ static final class Multi {
                 if (sp == null) {
                     sp = AssetLibraryPanel.spinner(FeatureSchema.subNum(init, v, "Area of Effect".equals(v) ? 30 : 1), 0, 9999);
                     sp.setPreferredSize(new Dimension(74, 28));
+                    sp.addChangeListener(e -> onChange.run());
                     nums.put(v, sp);
                 }
                 if (mk.startsWith("CN")) {
@@ -131,7 +132,8 @@ static final class Multi {
                     if (c == null) {
                         c = FeatureEditor.combo(FeatureSchema.CMPS);
                         Object sc = init.get("subCmps");
-                        if (sc instanceof Map && ((Map<?, ?>) sc).containsKey(v)) c.setSelectedItem(String.valueOf(((Map<?, ?>) sc).get(v)));
+                        c.setSelectedItem(sc instanceof Map && ((Map<?, ?>) sc).containsKey(v) ? String.valueOf(((Map<?, ?>) sc).get(v)) : ">=");
+                        c.addActionListener(e -> onChange.run());
                         cmps.put(v, c);
                     }
                     nested.add(FeatureEditor.row(FeatureEditor.muted(v), c, sp));
@@ -329,12 +331,14 @@ static final class Entry {
     final FeatureSchema.Type spec;
     final Map<String, Object> orig;
     Multi values, extra, who, saves;
-    JComboBox<String> economy, timing, cmp, duration, outcome, mode, dc;
+    JComboBox<String> economy, timing, cmp, duration, outcome, mode, dc, applies;
+    ConditionUI prior, interrupted;
     JSpinner number, max, range, cost;
     JCheckBox percent, half, against, shield;
     Formula formula;
 
-    Entry(int kind, Map<String, Object> m, JComponent[] headButtons, Runnable onRemove, Runnable onChange) {
+    Entry(int kind, Map<String, Object> saved, JComponent[] headButtons, Runnable onRemove, Runnable onChange) {
+        Map<String, Object> m = FeatureSchema.tidy(saved);
         this.kind = kind;
         this.orig = m;
         this.type = CustomAssets.str(m, "type");
@@ -369,7 +373,7 @@ static final class Entry {
         panel.add(head);
 
         String[] whoOpts = kind == ACT ? FeatureSchema.ACT_ACTORS : kind == COND ? FeatureSchema.COND_ACTORS : FeatureSchema.EFFECT_ACTORS;
-        for (char code : "XANLCBTD".toCharArray()) {
+        for (char code : "XANLOCBTDP".toCharArray()) {
             if (!spec.has(code)) continue;
             switch (code) {
                 case 'X':
@@ -405,6 +409,15 @@ static final class Entry {
                     panel.add(labelled("When", FeatureEditor.row(timing, tip)));
                     break;
                 }
+                case 'O':
+                    economy = FeatureEditor.combo(FeatureSchema.OPTIONAL_COSTS);
+                    economy.setSelectedItem(CustomAssets.str(m, "economy").isEmpty() ? FeatureSchema.E_NO_COST : CustomAssets.str(m, "economy"));
+                    panel.add(labelled("Costs", FeatureEditor.row(economy)));
+                    break;
+                case 'P':
+                    prior = chain(m, "prior", "Prior Condition", "what must have happened first", onChange);
+                    interrupted = chain(m, "interruptedBy", "Unless Interrupted By", "what breaks the chain if it happens in between", onChange);
+                    break;
                 case 'C':
                     cmpOrNew(m);
                     if (!spec.has('N')) panel.add(labelled("Compare", FeatureEditor.row(cmp)));
@@ -413,6 +426,15 @@ static final class Entry {
                     if (kind == EFFECT) {
                         formula = new Formula(m);
                         panel.add(labelled("Amount", formula.panel));
+                        if (FeatureSchema.F_ROLL.equals(type)) {
+                            applies = FeatureEditor.combo(FeatureSchema.APPLIES);
+                            applies.setSelectedItem(FeatureSchema.heldForFailure(m) ? FeatureSchema.AP_FAIL : FeatureSchema.AP_ROLL);
+                            JPanel row = labelled("Bonus counts", FeatureEditor.row(applies));
+                            Runnable show = () -> row.setVisible(!Formula.NONE.equals(formula.mode.getSelectedItem()));
+                            formula.mode.addActionListener(e -> show.run());
+                            show.run();
+                            panel.add(row);
+                        }
                     } else {
                         number = AssetLibraryPanel.spinner(CustomAssets.intVal(m, "number", 0), -999, 9999);
                         number.setPreferredSize(new Dimension(80, 28));
@@ -465,6 +487,30 @@ static final class Entry {
             cost.setPreferredSize(new Dimension(64, 28));
             panel.add(labelled("Extra cost", FeatureEditor.row(cost, FeatureEditor.muted("uses spent per condition removed (0 = none)"))));
         }
+        // a condition's readout follows its numbers and comparisons
+        if (kind == COND) {
+            if (cmp != null) cmp.addActionListener(e -> onChange.run());
+            if (number != null) number.addChangeListener(e -> onChange.run());
+            if (percent != null) percent.addActionListener(e -> onChange.run());
+        }
+    }
+
+    // One of Preceded By's nested conditions: the same builder as the Condition row, indented under its name
+    private ConditionUI chain(Map<String, Object> m, String key, String title, String hint, Runnable onChange) {
+        ConditionUI ui = new ConditionUI(FeatureSchema.entries(m, key), onChange, true);
+        JLabel name = new JLabel(title);
+        name.setForeground(App.TEXT_LIGHT);
+        name.setFont(new Font("SansSerif", Font.BOLD, 12));
+        JLabel tip = FeatureEditor.muted(hint);
+        tip.setFont(new Font("SansSerif", Font.PLAIN, 11));
+        panel.add(FeatureEditor.row(name, tip));
+        JPanel box = new JPanel(new BorderLayout());
+        box.setOpaque(false);
+        box.setAlignmentX(Component.LEFT_ALIGNMENT);
+        box.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 1, 0, 0, App.SHEET_BORDER), new EmptyBorder(0, 8, 2, 0)));
+        box.add(ui.panel);
+        panel.add(box);
+        return ui;
     }
 
     private JComboBox<String> cmpOrNew(Map<String, Object> m) {
@@ -525,12 +571,15 @@ static final class Entry {
                 out.put("subs", s);
             }
         }
-        if (economy != null) out.put("economy", economy.getSelectedItem());
+        if (economy != null && !FeatureSchema.E_NO_COST.equals(economy.getSelectedItem())) out.put("economy", economy.getSelectedItem());
+        if (prior != null) out.put("prior", prior.read());
+        if (interrupted != null) out.put("interruptedBy", interrupted.read());
         if (timing != null) out.put("timing", timing.getSelectedItem());
         if (cmp != null) out.put("cmp", cmp.getSelectedItem());
         if (number != null) out.put("number", number.getValue());
         if (percent != null && percent.isSelected()) out.put("percent", true);
         if (formula != null) formula.write(out);
+        if (applies != null && !Formula.NONE.equals(formula.mode.getSelectedItem())) out.put("applies", applies.getSelectedItem());
         if (who != null) out.put("who", who.value());
         if (mode != null) {
             Map<String, Object> tg = new LinkedHashMap<>();
@@ -659,9 +708,15 @@ static final class ConditionUI {
     final Map<Object, JComponent> views = new IdentityHashMap<>();
     final JLabel preview = new JLabel(), problem = new JLabel();
     final Runnable onChange;
+    final boolean nestedUI;    // inside a Preceded By
 
     ConditionUI(List<Map<String, Object>> init, Runnable onChange) {
+        this(init, onChange, false);
+    }
+
+    ConditionUI(List<Map<String, Object>> init, Runnable onChange, boolean nestedUI) {
         this.onChange = onChange;
+        this.nestedUI = nestedUI;
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
         panel.setOpaque(false);
         panel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -712,7 +767,10 @@ static final class ConditionUI {
             tokens.remove(holder[0]);
             rebuild();
             onChange.run();
-        }, this::changed);
+        }, () -> {
+            changed();
+            onChange.run(); // an outer readout (around a Preceded By) follows too
+        });
         holder[0] = e;
         up.addActionListener(ev -> move(holder[0], -1));
         down.addActionListener(ev -> move(holder[0], 1));
@@ -775,8 +833,8 @@ static final class ConditionUI {
 
     void changed() {
         List<Map<String, Object>> r = read();
-        preview.setText(r.isEmpty() ? "No condition: always applies." : "<html><div style='width:470px'>Reads: "
-                + App.escapeHtml(FeatureSchema.conditionText(r)) + "</div></html>");
+        preview.setText(r.isEmpty() ? (nestedUI ? "Nothing set." : "No condition: always applies.") : "<html><div style='width:"
+                + (nestedUI ? 400 : 470) + "px'>Reads: " + App.escapeHtml(FeatureSchema.conditionText(r)) + "</div></html>");
         String pr = FeatureSchema.conditionProblem(r);
         problem.setText(pr == null ? "" : pr);
         problem.setVisible(pr != null);

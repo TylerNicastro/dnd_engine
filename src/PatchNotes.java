@@ -8,6 +8,12 @@ class PatchNotes {
 
 static final String[][] NOTES = {
     {"2026-12-02", "Feature builder & Class Resources",
+        "Asset Library: the Movement / Position condition has a new Moved in a Straight Line option, with a distance.",
+        "Asset Library: new Preceded By condition with its own Prior Condition and Unless Interrupted By builders.",
+        "Asset Library: Roll to Hit activations can have a cost (None, Action, Bonus Action or Reaction).",
+        "Asset Library: a Modify Roll / DC number or dice can now count on the roll itself, not only after a failed roll.",
+        "These new parts are recorded and shown on the ability; Combat doesn't run them yet.",
+        "Asset Library: Actions Taken This Turn with Movement now shows one comparison and number (such as Movement >= 15) instead of two.",
         "Asset Library: class abilities have a new builder with one row per part: Uses (unlimited, or limited with max uses, cost per use and replenish rules such as all on a Long Rest and one on a Short Rest), Duration (with Concentration and an optional ends-early condition), Activation, Magical, Condition and Effects.",
         "Asset Library: an ability can have several activations (Active with its action cost, turn start or end, damage rolls, rolls to hit, checks, saves, conditions gained or lost, rests, movement, Hit Point changes, signals and more), each showing only the fields it needs.",
         "Asset Library: conditions are built from blocks (has a condition, equipped or wielding, proficient with, ability score, Hit Points, resources, level, creature type and size, damage type, attack or spell type, cover, light, visibility, position, distance, Advantage, terrain, rolls, actions taken) joined with AND, OR, NOT and brackets.",

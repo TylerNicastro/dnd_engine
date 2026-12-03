@@ -23,9 +23,11 @@ import java.util.List;
 //   C  cmp (CMPS), percent (HP Value only)          N  number (activations / conditions) or amount / dice (effects)
 //   T  targeting: {mode (TARGET_MODES), saves: [abilities], half, max, range (ft), dc ("Spell DC" or an ability)}
 //   D  duration (EFFECT_DURATIONS; "Same as Feature" = the feature's Duration row)
+//   O  economy, optional (OPTIONAL_COSTS; absent = no cost)
+//   P  prior: [condition items], interruptedBy: [condition items]   (Preceded By: two nested conditions of their own)
 // plus a few type extras: outcome (checks / saves), against (Modify Roll: rolls made against the affected creature),
-// shield (Modify AC: a Shield still allowed with the base formula), cost (Remove Condition: uses spent per removal),
-// extra (Modify Resource: {"Target Resource": [...]}).
+// applies (Modify Roll with a number or dice: APPLIES; see heldForFailure), shield (Modify AC: a Shield still allowed
+// with the base formula), cost (Remove Condition: uses spent per removal), extra (Modify Resource: {"Target Resource": [...]}).
 //
 // The rules engine (sheet, Level Up, Combat) reads features through ClassFeatures.Feature. compile() fills its fields from
 // this schema, so everything the engine automates keeps working; entries it can't automate yet are kept, shown in the
@@ -58,6 +60,11 @@ static final String[] ECONOMY = {E_ACTION, E_BONUS, E_REACTION, E_NONE, E_OUTSID
 static final String[] ACT_ACTORS = {"Self", "Any Ally", "Any Enemy", "[X:assetCreatures]Any Creature", "[N]Marked Creature"};
 static final String[] COND_ACTORS = {"Self", "Target", "Any Ally", "Any Enemy", "[X:assetCreatures]Any Creature", "[N]Marked Creature"};
 static final String[] EFFECT_ACTORS = {"Self", "Target", "Any Ally", "Any Enemy", "[X:assetCreatures]Any Creature", "[N]Marked Creature", "[N]Area of Effect"};
+static final String E_NO_COST = "None";
+static final String[] OPTIONAL_COSTS = {E_NO_COST, E_ACTION, E_BONUS, E_REACTION};
+// when a Modify Roll number or die counts
+static final String AP_ROLL = "On the roll itself", AP_FAIL = "Only after a failed roll";
+static final String[] APPLIES = {AP_ROLL, AP_FAIL};
 static final String[] CMPS = {"=", "≠", "<", "<=", ">", ">="};
 static final String[] OUTCOMES = {"Any result", "Success", "Failure"};
 static final String M_AUTO = "Automatic / No Save", M_ATTACK = "Attack Roll", M_SAVE = "Saving Throw vs Spell DC";
@@ -120,7 +127,7 @@ static final String C_HAS = "Has Condition", C_EQUIP = "Equipped / Wielding", C_
         C_HP = "HP Value", C_RES = "Resource Value", C_LEVEL = "Level", C_TYPE = "Creature Type", C_SIZE = "Creature Size",
         C_DAMAGE = "Damage Type", C_ATTACK = "Attack / Spell Type", C_COVER = "Cover", C_LIGHT = "Lighting", C_VIS = "Visibility",
         C_MOVE = "Movement / Position", C_DIST = "Distance", C_ADV = "Advantage / Disadvantage", C_ENV = "Environment / Terrain",
-        C_ROLL = "Roll", C_ACTIONS = "Actions Taken This Turn", C_EVENT = "Event Since Your Last Turn";
+        C_ROLL = "Roll", C_ACTIONS = "Actions Taken This Turn", C_EVENT = "Event Since Your Last Turn", C_PRECEDED = "Preceded By";
 
 static final String F_DAMAGE = "Deal Damage", F_HEAL = "Heal / Temp HP", F_APPLY = "Apply Condition", F_REMOVE = "Remove Condition",
         F_IMMUNE = "Condition Immunity", F_AFFINITY = "Damage Affinity", F_ROLL = "Modify Roll / DC", F_STAT = "Modify Ability / Stat",
@@ -144,7 +151,8 @@ static final String V_DMG_TYPE = "Damage Type", V_SAME_DAMAGE = "Same as Weapon 
         V_DIE = "Override Damage Die (d4–d12)", V_CANTRIPS = "Extra Cantrips Known", V_NO_SPELLS = "Prevent Spellcasting",
         V_NO_ARMOR = "No Armor (Unarmored)", V_SHIELD = "Shield", V_HEAVY = "Heavy Armor", V_FINESSE = "Finesse Weapon", V_RANGED = "Ranged Weapon",
         V_MELEE_ATTACK = "Melee Weapon Attack", V_HAS_ADV = "Has Advantage", V_TOOK_DAMAGE = "Took Damage", V_ATTACKED = "Attacked an Enemy",
-        V_FORCED_SAVE = "Forced an Enemy to Save", V_EXTENDED = "Used a Bonus Action to Extend";
+        V_FORCED_SAVE = "Forced an Enemy to Save", V_EXTENDED = "Used a Bonus Action to Extend",
+        V_STRAIGHT = "Moved in a Straight Line", V_MOVEMENT = "Movement";
 
 static {
     String[] none = new String[0];
@@ -153,7 +161,8 @@ static {
     act(A_TURN_START, "B", none, "At the start of a turn of whoever you pick.");
     act(A_TURN_END, "B", none, "At the end of a turn of whoever you pick.");
     act(A_DAMAGE, "LB", none, "When a damage roll is made. Combat offers it on your weapon hits.");
-    act(A_HIT, "LB", none, "When an attack roll is made (\"After\" = when it hits). Combat offers it on your weapon hits.");
+    act(A_HIT, "LOB", none, "When an attack roll is made (\"After\" = when it hits). Combat offers it on your weapon hits. "
+            + "One with a cost is recorded, but Combat doesn't run it yet.");
     act(A_SKILL, "XB", GameData.ALL_SKILLS, "When a skill check is made.");
     act(A_CHECK, "XB", ABILITY_NAMES, "When an ability check is made.");
     act(A_INIT, "LB", none, "When Initiative is rolled.");
@@ -192,15 +201,16 @@ static {
     cond(C_COVER, "XB", new String[]{"No Cover", "Half Cover", "Three-Quarters Cover", "Total Cover"}, "The creature's cover.");
     cond(C_LIGHT, "XB", new String[]{"Bright Light", "Dim Light", "Darkness", "Magical Darkness"}, "The light the creature is in.");
     cond(C_VIS, "XB", new String[]{"Clear / Unobscured", "Lightly Obscured", "Heavily Obscured", "Hidden / Unseen", "Has Line of Sight"}, "What can be seen.");
-    cond(C_MOVE, "XB", new String[]{"Standing", "Moving", "Flying", "Swimming", "Climbing", "Burrowing", "Mounted", "Prone",
-            "Adjacent to Ally (within 5 ft)", "No Other Creatures Within 5 ft"}, "How the creature is moving or placed.");
+    cond(C_MOVE, "XB", new String[]{"Standing", "Moving", "Flying", "Swimming", "Climbing", "Burrowing", "Mounted", "Prone", "[CN]" + V_STRAIGHT,
+            "Adjacent to Ally (within 5 ft)", "No Other Creatures Within 5 ft"}, "How the creature is moving or placed. A straight line takes a distance in feet.");
     cond(C_DIST, "NCB", null, "Distance in feet between two creatures (pick both).");
     cond(C_ADV, "XB", new String[]{V_HAS_ADV, "Has Disadvantage", "Neither (Normal Roll)"}, "The roll's Advantage state.");
     cond(C_ENV, "X", new String[]{"Difficult Terrain", "Underwater", "Arctic", "Coast", "Desert", "Forest", "Grassland", "Mountain", "Swamp", "Underdark"}, "Where it happens.");
     cond(C_ROLL, "XCNB", new String[]{"[X:dice]Specific Dice Roll", "Total"}, "Compare a die or the roll's total.");
-    cond(C_ACTIONS, "BNXC", new String[]{V_ATTACK_ACTION, "Dash", "Disengage", "Dodge", "Magic", "[CN]Movement"}, "What the creature did this turn.");
+    cond(C_ACTIONS, "BX", new String[]{V_ATTACK_ACTION, "Dash", "Disengage", "Dodge", "Magic", "[CN]" + V_MOVEMENT}, "What the creature did this turn.");
     cond(C_EVENT, "XB", new String[]{V_ATTACKED, V_FORCED_SAVE, V_TOOK_DAMAGE, V_EXTENDED, "Cast a Spell"},
             "What happened since the creature's last turn (Rage keeps going only if one of these did).");
+    cond(C_PRECEDED, "P", null, "Something happened first (Prior Condition) and nothing broke the chain in between (Unless Interrupted By).");
 
     fx(F_DAMAGE, "BTDXN", new String[]{"[X:damageTypes]" + V_DMG_TYPE, V_SAME_DAMAGE}, "Deals damage. With two or more damage types the player picks one when using it.");
     fx(F_HEAL, "BTDXN", new String[]{V_NORMAL_HP, V_TEMP_HP, V_MAX_HP}, "Restores Hit Points, gives Temporary Hit Points or raises the maximum.");
@@ -210,7 +220,8 @@ static {
     fx(F_AFFINITY, "BTDX", new String[]{V_RESIST, "Immunity", "Vulnerability", "[X:damageTypes]" + V_DMG_TYPE}, "Resistance, immunity or vulnerability to damage types.");
     fx(F_ROLL, "BTDXN", new String[]{"[X:abilities]" + V_ATTACK, "[X:abilities]" + V_DAMAGE, "[X:skills]" + V_SKILL, "[X:abilities]" + V_CHECK,
             "[X:abilities]" + V_SAVE, V_INIT, V_DC, V_CONC, V_ADV, V_DIS, V_CRIT, V_SPELL_ATTACK, V_JACK},
-            "Adds to rolls or a save DC, or gives Advantage / Disadvantage. With dice, the number is a die the creature adds (Bardic Inspiration).");
+            "Adds to rolls or a save DC, or gives Advantage / Disadvantage. A number or dice counts on the roll itself, or is held "
+            + "until a roll fails (Bardic Inspiration).");
     fx(F_STAT, "BTDXN", new String[]{"[X:abilities]Ability Score", "Reach", "Carrying Capacity"}, "Changes an ability score or a stat.");
     fx(F_AC, "BTDXN", new String[]{V_FLAT_AC, "[X:abilities]" + V_BASE_AC, V_MIN_AC}, "Changes Armor Class. The base formula is 10 + the picked modifiers.");
     fx(F_SPEED, "BTDXN", new String[]{V_WALK, "Flying Speed", "Swimming Speed", "Climbing Speed", "Burrowing Speed"}, "Changes Speed.");
@@ -322,6 +333,44 @@ static int subNum(Map<?, ?> e, String value, int def) {
 static List<String> actors(Map<?, ?> e) { return values(map(e.get("who"))); }
 
 static boolean hasValue(Map<?, ?> e, String v) { return values(e).contains(v); }
+
+// A Modify Roll die that waits for a failed roll. Entries saved before the choice existed have no "applies": a die on an
+// attack, check or save was always held back then.
+static boolean heldForFailure(Map<?, ?> e) {
+    String a = CustomAssets.str(e, "applies");
+    if (!a.isEmpty()) return AP_FAIL.equals(a);
+    List<String> v = values(e);
+    return e.get("dice") != null && !v.contains(V_DAMAGE) && (v.contains(V_ATTACK) || v.contains(V_CHECK) || v.contains(V_SAVE));
+}
+
+// A Roll to Hit with an action cost and no Active activation: recorded for the table, not run by the engine yet
+static boolean costedRollToHit(List<Map<String, Object>> activations) {
+    boolean costed = false;
+    for (Map<String, Object> a : activations) {
+        if (A_ACTIVE.equals(a.get("type"))) return false;
+        String eco = CustomAssets.str(a, "economy");
+        if (A_HIT.equals(a.get("type")) && !eco.isEmpty() && !E_NO_COST.equals(eco)) costed = true;
+    }
+    return costed;
+}
+
+// A copy of the entry without leftover duplicate fields. Actions Taken This Turn once had a comparison of its own besides
+// Movement's; only Movement's is kept (it takes the old one's number if its own was never filled in).
+static Map<String, Object> tidy(Map<?, ?> e) {
+    Map<String, Object> out = map(e);
+    if (!C_ACTIONS.equals(out.get("type"))) return out;
+    int old = CustomAssets.intVal(out, "number", 0);
+    if (old > 0 && hasValue(out, V_MOVEMENT) && subNum(out, V_MOVEMENT, 1) <= 1) {
+        Map<String, Object> nums = map(out.get("subNums")), cmps = map(out.get("subCmps"));
+        nums.put(V_MOVEMENT, old);
+        cmps.put(V_MOVEMENT, CustomAssets.str(out, "cmp").isEmpty() ? ">=" : CustomAssets.str(out, "cmp"));
+        out.put("subNums", nums);
+        out.put("subCmps", cmps);
+    }
+    out.remove("cmp");
+    out.remove("number");
+    return out;
+}
 
 // ===============================================================
 // Building entries (upgrade + editor defaults)
@@ -787,6 +836,7 @@ static void compile(Map<?, ?> m, ClassFeatures.Feature f) {
     f.magical = magical;
     // ---- activation ----
     List<Map<String, Object>> acts = entries(m, "activations");
+    boolean recordOnly = costedRollToHit(acts); // never a button, an automatic hit rider or an always-on bonus
     String act = null;
     for (Map<String, Object> a : acts) {
         if (!A_ACTIVE.equals(a.get("type"))) continue;
@@ -808,8 +858,12 @@ static void compile(Map<?, ?> m, ClassFeatures.Feature f) {
         String t = CustomAssets.str(a, "type");
         if ((A_CHECK.equals(t) || A_SKILL.equals(t)) && "Failure".equals(CustomAssets.str(a, "outcome"))) { act = ClassFeatures.FAILED_CHECK; break; }
     }
-    f.activation = act == null ? ClassFeatures.PASSIVE : act;
+    f.activation = act == null || recordOnly ? ClassFeatures.PASSIVE : act;
     for (Map<String, Object> a : acts) {
+        if (recordOnly) {
+            f.triggers.add(entryText(a, null, f.level));
+            continue;
+        }
         if (A_HIT.equals(a.get("type")) && "Start of".equals(CustomAssets.str(a, "timing")) && !ClassFeatures.ON_HIT.equals(f.activation)) f.beforeAttack = true;
         String t = CustomAssets.str(a, "type");
         boolean runtime = A_PASSIVE.equals(t) || A_ACTIVE.equals(t) || (ClassFeatures.ON_HIT.equals(f.activation) && (A_HIT.equals(t) || A_DAMAGE.equals(t)))
@@ -879,6 +933,10 @@ static void compile(Map<?, ?> m, ClassFeatures.Feature f) {
         String type = CustomAssets.str(e, "type");
         Type spec = EFFECTS.get(type);
         if (spec == null) continue;
+        if (recordOnly) {
+            f.logged.add(entryText(e, null, f.level));
+            continue;
+        }
         List<String> vals = values(e);
         ClassFeatures.Amount amount = ClassFeatures.Amount.of(e.get("amount"));
         ClassFeatures.Dice dice = ClassFeatures.Dice.of(e.get("dice"));
@@ -1068,7 +1126,9 @@ private static boolean compileRoll(Map<String, Object> e, List<String> vals, Cla
         used = true;
     }
     if (vals.contains(V_DAMAGE) && amount != null && !passive) { f.meleeDamage = amount; used = true; }
-    if (dice != null && !vals.contains(V_DAMAGE) && (vals.contains(V_ATTACK) || vals.contains(V_CHECK) || vals.contains(V_SAVE))) {
+    // a held die (Bardic Inspiration); on a failed-check feature the roll itself is the failed one
+    if (dice != null && !vals.contains(V_DAMAGE) && (vals.contains(V_ATTACK) || vals.contains(V_CHECK) || vals.contains(V_SAVE))
+            && (heldForFailure(e) || ClassFeatures.FAILED_CHECK.equals(f.activation))) {
         f.inspiration = dice;
         used = true;
     }
@@ -1123,9 +1183,16 @@ static String amountText(Map<?, ?> e, Map<?, ?> rec, int lv) {
 }
 
 // One line for an activation / condition / effect entry
-static String entryText(Map<?, ?> e, Map<?, ?> rec, int lv) {
+static String entryText(Map<?, ?> raw, Map<?, ?> rec, int lv) {
+    Map<String, Object> e = tidy(raw);
     String type = CustomAssets.str(e, "type");
     StringBuilder sb = new StringBuilder(type);
+    if (C_PRECEDED.equals(type)) {
+        List<Map<String, Object>> prior = entries(e, "prior"), unless = entries(e, "interruptedBy");
+        sb.append(" [").append(prior.isEmpty() ? "nothing set" : conditionText(prior)).append("]");
+        if (!unless.isEmpty()) sb.append(" unless interrupted by [").append(conditionText(unless)).append("]");
+        return sb.toString();
+    }
     List<String> vals = values(e);
     Map<String, Object> extra = map(e.get("extra"));
     for (Map.Entry<String, Object> en : extra.entrySet()) {
@@ -1144,6 +1211,10 @@ static String entryText(Map<?, ?> e, Map<?, ?> rec, int lv) {
     }
     String amt = e.containsKey("dice") || e.containsKey("amount") ? amountText(e, rec, lv) : "";
     if (!amt.isEmpty()) sb.append(" · ").append(amt);
+    if (F_ROLL.equals(type) && !amt.isEmpty()) {
+        if (heldForFailure(e)) sb.append(" · ").append(AP_FAIL.toLowerCase());
+        else if (e.containsKey("applies")) sb.append(" · ").append(AP_ROLL.toLowerCase());
+    }
     String w = whoText(e);
     if (!w.isEmpty()) sb.append(" · ").append(w);
     Map<String, Object> tg = map(e.get("targeting"));
@@ -1190,6 +1261,11 @@ static String condText(Map<?, ?> e) {
 static String conditionProblem(List<Map<String, Object>> list) {
     int depth = 0;
     for (Map<String, Object> m : list) {
+        if (C_PRECEDED.equals(m.get("type"))) {
+            String p = conditionProblem(entries(m, "prior")), u = conditionProblem(entries(m, "interruptedBy"));
+            if (p != null) return "Prior Condition: " + p;
+            if (u != null) return "Unless Interrupted By: " + u;
+        }
         if ("(".equals(m.get("op"))) depth++;
         if (")".equals(m.get("op")) && --depth < 0) return "A \")\" has no matching \"(\".";
     }
