@@ -14,6 +14,7 @@ Java Swing app (`src/`). Main entry point is `App.java`; the main screens are ca
 
 ## Conventions
 
+- Zoom (desktop): `UiZoom.java` handles Ctrl + wheel / plus / minus / 0 by scaling each component's set font and set preferred / min / max sizes (the browser build uses the browser's zoom). Sizes hard-coded inside a `getPreferredSize()` override or in paint code don't scale. Don't freeze a maximum height from the contents at build time if parts can appear later; follow `getPreferredSize()` as `FeatureEditor.row` does.
 - Colors: use the palette constants at the top of `App.java`. The character sheet uses `SHEET_BG` (#1E202C), `SHEET_CARD` (#252836), `SHEET_ROW_ALT` (#2A2E3F) and `GOLD` (#D4AF37).
 - Characters are saved to `characters.json` through `CharacterStorage`. Equipment holds one entry per item: `App.mergeItems` combines repeats ("Dagger (2)" twice becomes "Dagger (4)") on load, save and in the wizard. Fields the wizard doesn't edit (coins, conditions, level-up progression) are kept on edit by `CharacterStorage.carryOverProgression`, so add new sheet-only fields there.
 - Character list rows: Level Up, Level Down (`LevelUpPanel.showDown`: removes the last HP roll, feats gained at that character level with their stat increases, a homebrew subclass below its level, and the newest spells past the new level's counts), Duplicate (`CharacterStorage.duplicate`), Edit, Delete. "+ Add Test Characters" adds the debug characters in `TestCharacters.java` (including a level 20 Wizard with every spell prepared); names already in the list are skipped.

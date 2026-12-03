@@ -772,7 +772,7 @@ static final class CrUI {
         boolean tbl = ClassFeatures.A_TABLE.equals(a.kind);
         kind.setSelectedItem(tbl ? ClassFeatures.A_TABLE : ClassFeatures.A_FIXED);
         fixed.setSelectedIndex(clamp(a.value));
-        JPanel grid = new JPanel(new GridLayout(4, 10, 3, 2));
+        JPanel grid = new JPanel(new GridLayout(8, 5, 3, 2));
         grid.setOpaque(false);
         for (int i = 0; i < 20; i++) {
             JComboBox<String> c = combo(CustomAssets.CHALLENGE_RATINGS);
@@ -781,14 +781,14 @@ static final class CrUI {
             c.setPreferredSize(new Dimension(58, 26));
             table.add(c);
         }
-        for (int r = 0; r < 2; r++) {
-            for (int c = 0; c < 10; c++) {
-                JLabel l = new JLabel("Lv " + (r * 10 + c + 1), SwingConstants.CENTER);
+        for (int r = 0; r < 4; r++) {
+            for (int c = 0; c < 5; c++) {
+                JLabel l = new JLabel("Lv " + (r * 5 + c + 1), SwingConstants.CENTER);
                 l.setForeground(App.TEXT_MUTED);
                 l.setFont(new Font("SansSerif", Font.PLAIN, 10));
                 grid.add(l);
             }
-            for (int c = 0; c < 10; c++) grid.add(table.get(r * 10 + c));
+            for (int c = 0; c < 5; c++) grid.add(table.get(r * 5 + c));
         }
         grid.setAlignmentX(Component.LEFT_ALIGNMENT);
         panel.add(row(kind, fixed));
@@ -826,7 +826,7 @@ static final class AmountUI {
     final JSpinner value, mult;
     final JComboBox<String> ability = combo(ClassFeatures.ABILITIES);
     final JSpinner[] table = new JSpinner[20];
-    final JPanel tablePanel = new JPanel(new GridLayout(4, 10, 3, 2));
+    final JPanel tablePanel = new JPanel(new GridLayout(8, 5, 3, 2));
     final boolean die;
     final JComboBox<String> dieCombo;
 
@@ -850,14 +850,14 @@ static final class AmountUI {
             table[i].setPreferredSize(new Dimension(54, 26));
             table[i].setToolTipText("At class level " + (i + 1));
         }
-        for (int r = 0; r < 2; r++) {
-            for (int c = 0; c < 10; c++) {
-                JLabel l = new JLabel("Lv " + (r * 10 + c + 1), SwingConstants.CENTER);
+        for (int r = 0; r < 4; r++) {
+            for (int c = 0; c < 5; c++) {
+                JLabel l = new JLabel("Lv " + (r * 5 + c + 1), SwingConstants.CENTER);
                 l.setForeground(App.TEXT_MUTED);
                 l.setFont(new Font("SansSerif", Font.PLAIN, 10));
                 tablePanel.add(l);
             }
-            for (int c = 0; c < 10; c++) tablePanel.add(table[r * 10 + c]);
+            for (int c = 0; c < 5; c++) tablePanel.add(table[r * 5 + c]);
         }
         tablePanel.setAlignmentX(Component.LEFT_ALIGNMENT);
         JPanel top = row(kind, die ? dieCombo : value, muted("×"), mult, ability);
@@ -1062,11 +1062,14 @@ static JCheckBox check(String text) {
 }
 
 static JPanel row(JComponent... cs) {
-    JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3));
+    JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3)) {
+        // follows the contents: parts shown later (a per-level table, dice fields) must not be cut off
+        @Override
+        public Dimension getMaximumSize() { return new Dimension(680, getPreferredSize().height + 40); }
+    };
     p.setOpaque(false);
     p.setAlignmentX(Component.LEFT_ALIGNMENT);
     for (JComponent c : cs) p.add(c);
-    p.setMaximumSize(new Dimension(680, p.getPreferredSize().height + 40));
     return p;
 }
 

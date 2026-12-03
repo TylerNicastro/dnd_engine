@@ -67,6 +67,7 @@ public class App {
 
             frame.add(cards);
             cardLayout.show(cards, "MENU");
+            if (!DataPaths.web) UiZoom.install(frame); // in the browser, the browser's own zoom does this
 
             frame.setVisible(true);
         });
