@@ -13,9 +13,11 @@ A high-level overview of what's still missing for a complete D&D session. Rough 
 - **Mounted & underwater combat, falling, and terrain hazards.**
 
 ## Class & Subclass Features
-- **Class features at levels 3-20**: levels 1 and 2 are built in (ClassFeatures). Add the rest (Extra Attack, Evasion, Stunning Strike, Font of Inspiration...), using the same parts.
+- **Automate more official abilities**: every class and subclass ability (levels 1-20) is in classes.json, but many are text-only (Evasion, Uncanny Dodge, Brutal Strike, Cunning Strike, Battle Master maneuvers' effects, Portent, Arcane Ward...). Add generic parts so Combat applies them.
+- **Run the rest of the feature builder**: the engine runs the schema entries the old parts covered (see `FeatureSchema.compile`). Still only tracked: activations such as Turn Start / End, Condition Gained, Proximity, Resource and HP changes, Signals; most condition blocks (cover, light, visibility, distance, terrain, rolls); effects such as Condition Immunity, Immunity / Vulnerability, Modify Ability / Stat, other Speeds, senses besides Darkvision, Forced Movement, Summon, Grant / Cast Spell, Metamagic, Marks, Prevent / Negate, Signals and Reroll; per-effect durations; replenish moments other than rests.
+- **Missing subclass spells**: some subclass lists name spells the spell data doesn't have yet (Summon Fey, Rope Trick, Blink, Modify Memory...). Add them to SpellData / spells.json and they join the lists automatically.
+- **Older subclasses**: only the 2024 core subclasses (and the Artificer's) are built in. Subclasses from earlier books can be built with the class editor.
 - **Deeper feature automation**: Metamagic changes the spell being cast (Quickened, Twinned...), Eldritch Invocations apply their effects (Agonizing Blast, Armor of Shadows), Interception / Protection reactions.
-- **Built-in subclasses**: only homebrew subclasses exist right now. Add the 2024 PHB subclasses with their features.
 - **Feat effects**: most feats are recorded but their mechanics aren't applied automatically.
 
 ## Characters & Progression

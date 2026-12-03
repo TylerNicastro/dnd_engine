@@ -891,15 +891,10 @@ static Spell lookup(String name) {
     return name == null ? null : SPELLS.get(name);
 }
 
-// Spells on a class's list from minLevel to maxLevel (inclusive), sorted by level then name
-static List<Spell> classSpells(String cls, int minLevel, int maxLevel) {
-    List<Spell> out = new ArrayList<>();
-    String listCls = CustomAssets.spellListFor(cls); // homebrew classes can borrow another class's list
-    for (Spell s : SPELLS.values()) {
-        if (s.level >= minLevel && s.level <= maxLevel && (s.classes.contains(cls) || s.classes.contains(listCls))) out.add(s);
-    }
-    out.sort(Comparator.comparingInt((Spell s) -> s.level).thenComparing(s -> s.name));
-    return out;
+// Spells a class can choose from, minLevel to maxLevel (inclusive), sorted by level then name. The class's
+// "Magic List Unlock" abilities decide which lists (ClassData.spellPool); `classLevel` = which of them are unlocked.
+static List<Spell> classSpells(Map<?, ?> rec, String cls, int classLevel, int minLevel, int maxLevel) {
+    return ClassData.spellPool(rec, cls, classLevel, minLevel, maxLevel);
 }
 
 static String ordinal(int n) {
@@ -910,50 +905,26 @@ static String ordinal(int n) {
 }
 
 // ===============================================================
-// Spellcasting progression (2024 PHB)
+// Spellcasting progression (2024 PHB). Nothing here names a class: ClassData.apply() registers every casting class
+// (key = class name) and every subclass with its own spellcasting (key = "Class:Subclass") from their Magic settings.
 // ===============================================================
-static final String FULL = "FULL", HALF = "HALF", PACT = "PACT";
+static final String FULL = "FULL", HALF = "HALF", THIRD = "THIRD", PACT = "PACT";
+static final String PREPARED = "Prepared", LEARNED = "Learned", SPELLBOOK = "Spellbook";
 
 static final Map<String, String> CASTING_ABILITY = new LinkedHashMap<>();
-static final Map<String, String> CASTER_TYPE = new LinkedHashMap<>();
+static final Map<String, String> CASTER_TYPE = new LinkedHashMap<>();   // FULL / HALF / THIRD / PACT
+static final Map<String, String> CASTER_STYLE = new LinkedHashMap<>();  // PREPARED / LEARNED / SPELLBOOK
 static final Map<String, int[]> CANTRIPS_BY_LEVEL = new LinkedHashMap<>();
 static final Map<String, int[]> PREPARED_BY_LEVEL = new LinkedHashMap<>();
-static {
-    caster("Artificer", "INT", HALF,
-            new int[]{2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4},
-            new int[]{2, 3, 4, 5, 6, 6, 7, 7, 9, 9, 10, 10, 11, 11, 12, 12, 14, 14, 15, 15});
-    caster("Bard", "CHA", FULL,
-            new int[]{2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
-            new int[]{4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 22});
-    caster("Cleric", "WIS", FULL,
-            new int[]{3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
-            new int[]{4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 22});
-    caster("Druid", "WIS", FULL,
-            new int[]{2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
-            new int[]{4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 22});
-    caster("Paladin", "CHA", HALF,
-            null,
-            new int[]{2, 3, 4, 5, 6, 6, 7, 7, 9, 9, 10, 10, 11, 11, 12, 12, 14, 14, 15, 15});
-    caster("Ranger", "WIS", HALF,
-            null,
-            new int[]{2, 3, 4, 5, 6, 6, 7, 7, 9, 9, 10, 10, 11, 11, 12, 12, 14, 14, 15, 15});
-    caster("Sorcerer", "CHA", FULL,
-            new int[]{4, 4, 4, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-            new int[]{2, 4, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 22});
-    caster("Warlock", "CHA", PACT,
-            new int[]{2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
-            new int[]{2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15});
-    caster("Wizard", "INT", FULL,
-            new int[]{3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
-            new int[]{4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 18, 19, 21, 22, 23, 24, 25});
-}
+static final Map<String, int[]> SPELLBOOK_SIZE = new LinkedHashMap<>(); // {spells at level 1, spells per level after}
 
-// Package-private so CustomAssets can register homebrew casting classes
-static void caster(String cls, String ability, String type, int[] cantrips, int[] prepared) {
-    CASTING_ABILITY.put(cls, ability);
-    CASTER_TYPE.put(cls, type);
-    CANTRIPS_BY_LEVEL.put(cls, cantrips == null ? new int[20] : cantrips);
-    PREPARED_BY_LEVEL.put(cls, prepared);
+static void caster(String key, String ability, String type, String style, int[] cantrips, int[] prepared, int bookStart, int bookPerLevel) {
+    CASTING_ABILITY.put(key, ability);
+    CASTER_TYPE.put(key, type);
+    CASTER_STYLE.put(key, style);
+    CANTRIPS_BY_LEVEL.put(key, cantrips == null ? new int[20] : cantrips);
+    PREPARED_BY_LEVEL.put(key, prepared == null ? new int[20] : prepared);
+    SPELLBOOK_SIZE.put(key, new int[]{bookStart, bookPerLevel});
 }
 
 // Spell slots by caster level (index 0 = caster level 1); each row lists slots for spell levels 1-9
@@ -964,70 +935,117 @@ static final int[][] FULL_CASTER_SLOTS = {
         {4, 3, 3, 3, 3, 1, 1, 1, 1}, {4, 3, 3, 3, 3, 2, 1, 1, 1}, {4, 3, 3, 3, 3, 2, 2, 1, 1}
 };
 
-// Mystic Arcanum: Warlock level -> spell level it unlocks (one spell, cast once per Long Rest without a slot)
-static final int[][] MYSTIC_ARCANUM = {{11, 6}, {13, 7}, {15, 8}, {17, 9}};
-
-static boolean isCaster(String cls) {
-    return CASTER_TYPE.containsKey(cls);
+static boolean isCaster(String key) {
+    return CASTER_TYPE.containsKey(key);
 }
 
-static boolean isPreparedFromBook(String cls) {
-    return "Wizard".equals(cls);
+// Spellbook casters learn spells into a book and prepare from it; Learned casters change spells only on level up
+static boolean isPreparedFromBook(String key) {
+    return SPELLBOOK.equals(CASTER_STYLE.get(key));
+}
+
+static boolean isLearned(String key) {
+    return LEARNED.equals(CASTER_STYLE.get(key));
+}
+
+static boolean isPact(String key) {
+    return PACT.equals(CASTER_TYPE.get(key));
+}
+
+static int spellbookStart(String key) {
+    int[] b = SPELLBOOK_SIZE.get(key);
+    return b == null ? 6 : b[0];
+}
+
+// Spells a spellbook holds from its free picks alone at a class level
+static int spellbookSize(String key, int classLevel) {
+    int[] b = SPELLBOOK_SIZE.get(key);
+    if (b == null) b = new int[]{6, 2};
+    return classLevel < 1 ? 0 : b[0] + b[1] * (classLevel - 1);
+}
+
+static int spellbookGain(String key, int newClassLevel) {
+    int[] b = SPELLBOOK_SIZE.get(key);
+    if (b == null) b = new int[]{6, 2};
+    return newClassLevel == 1 ? b[0] : b[1];
 }
 
 private static int idx(int lvl) {
     return Math.max(0, Math.min(19, lvl - 1));
 }
 
-static int cantripsKnown(String cls, int classLevel) {
-    int[] t = CANTRIPS_BY_LEVEL.get(cls);
+static int cantripsKnown(String key, int classLevel) {
+    int[] t = CANTRIPS_BY_LEVEL.get(key);
     return (t == null || classLevel < 1) ? 0 : t[idx(classLevel)];
 }
 
-static int preparedCount(String cls, int classLevel) {
-    int[] t = PREPARED_BY_LEVEL.get(cls);
+static int preparedCount(String key, int classLevel) {
+    int[] t = PREPARED_BY_LEVEL.get(key);
     return (t == null || classLevel < 1) ? 0 : t[idx(classLevel)];
 }
 
-static int pactSlotCount(int warlockLevel) {
-    if (warlockLevel < 1) return 0;
-    if (warlockLevel == 1) return 1;
-    if (warlockLevel <= 10) return 2;
-    if (warlockLevel <= 16) return 3;
+static int pactSlotCount(int pactLevel) {
+    if (pactLevel < 1) return 0;
+    if (pactLevel == 1) return 1;
+    if (pactLevel <= 10) return 2;
+    if (pactLevel <= 16) return 3;
     return 4;
 }
 
-static int pactSlotLevel(int warlockLevel) {
-    if (warlockLevel < 1) return 0;
-    return Math.min(5, (warlockLevel + 1) / 2);
+static int pactSlotLevel(int pactLevel) {
+    if (pactLevel < 1) return 0;
+    return Math.min(5, (pactLevel + 1) / 2);
+}
+
+// Levels in Pact Magic classes ({caster key: level}, as from ClassData.casterLevels)
+static int pactLevel(Map<String, Integer> casterLevels) {
+    int n = 0;
+    for (Map.Entry<String, Integer> en : casterLevels.entrySet()) if (isPact(en.getKey())) n += en.getValue();
+    return n;
+}
+
+// A class's own caster level for its single-class table: full = level, half = level / 2 and third = level / 3 (both round up)
+private static int singleCasterLevel(String type, int classLevel) {
+    if (HALF.equals(type)) return (classLevel + 1) / 2;
+    if (THIRD.equals(type)) return (classLevel + 2) / 3;
+    return classLevel;
 }
 
 // Highest spell level this class can prepare at the given class level, using its own
 // single-class table (the 2024 multiclass rule for choosing spells).
-static int maxSpellLevel(String cls, int classLevel) {
-    String type = CASTER_TYPE.get(cls);
+static int maxSpellLevel(String key, int classLevel) {
+    String type = CASTER_TYPE.get(key);
     if (type == null || classLevel < 1) return 0;
     if (PACT.equals(type)) return pactSlotLevel(classLevel);
-    int casterLevel = HALF.equals(type) ? (classLevel + 1) / 2 : classLevel;
-    return FULL_CASTER_SLOTS[idx(casterLevel)].length;
+    int cl = singleCasterLevel(type, classLevel);
+    if (cl < 1) return 0;
+    return FULL_CASTER_SLOTS[idx(cl)].length;
 }
 
-// Combined caster level for the shared Spellcasting slot table (Warlock Pact Magic is separate):
-// full levels in Bard/Cleric/Druid/Sorcerer/Wizard + half (rounded up) in Artificer/Paladin/Ranger.
-static int casterLevel(Map<String, Integer> classLevels) {
+// Caster level for the shared Spellcasting slot table (Pact Magic is separate). One casting class uses its own table;
+// several add up: full levels + half (round up) + a third (round down), the 2024 multiclass rule.
+// Keys are caster keys (ClassData.casterLevels): class names, or "Class:Subclass" for subclass casters.
+static int casterLevel(Map<String, Integer> casterLevels) {
+    List<Map.Entry<String, Integer>> casters = new ArrayList<>();
+    for (Map.Entry<String, Integer> en : casterLevels.entrySet()) {
+        String type = CASTER_TYPE.get(en.getKey());
+        if (type != null && !PACT.equals(type) && maxSpellLevel(en.getKey(), en.getValue()) > 0) casters.add(en);
+    }
+    if (casters.size() == 1) return singleCasterLevel(CASTER_TYPE.get(casters.get(0).getKey()), casters.get(0).getValue());
     int total = 0;
-    for (Map.Entry<String, Integer> en : classLevels.entrySet()) {
+    for (Map.Entry<String, Integer> en : casters) {
         String type = CASTER_TYPE.get(en.getKey());
         if (FULL.equals(type)) total += en.getValue();
         else if (HALF.equals(type)) total += (en.getValue() + 1) / 2;
+        else if (THIRD.equals(type)) total += en.getValue() / 3;
     }
     return total;
 }
 
 // Spell slots per level (index 0 = level 1 slots) from the shared Spellcasting table
-static int[] spellSlots(Map<String, Integer> classLevels) {
+static int[] spellSlots(Map<String, Integer> casterLevels) {
     int[] out = new int[9];
-    int cl = casterLevel(classLevels);
+    int cl = casterLevel(casterLevels);
     if (cl < 1) return out;
     int[] row = FULL_CASTER_SLOTS[idx(cl)];
     System.arraycopy(row, 0, out, 0, row.length);
@@ -1085,9 +1103,8 @@ static LinkedHashMap<String, String> alwaysPrepared(Map<?, ?> rec) {
         else if ("Telepathic".equals(name)) out.putIfAbsent("Detect Thoughts", "Telepathic feat");
     }
 
-    Map<String, Integer> classLevels = CharacterStorage.recClassLevels(rec);
-    if (classLevels.getOrDefault("Ranger", 0) >= 1) out.putIfAbsent("Hunter's Mark", "Ranger (Favored Enemy)");
-    if (classLevels.getOrDefault("Paladin", 0) >= 2) out.putIfAbsent("Divine Smite", "Paladin (Paladin's Smite)");
+    // class and subclass "Magic List Unlock" abilities set to Always prepared (domain spells, Favored Enemy...)
+    for (Map.Entry<String, ClassData.Grant> en : ClassData.classGrants(rec).entrySet()) out.putIfAbsent(en.getKey(), en.getValue().source);
     return out;
 }
 }

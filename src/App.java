@@ -717,13 +717,22 @@ public class App {
                 withInfo = true;
             } else if ("CHOICE".equals(item.type)) {
                 optionLabels = Arrays.asList(item.options);
-                optionInfo = Collections.emptyMap();
-                withInfo = false;
+                // what each option does: a level-1 class ability's options (Divine Order...) or a tool
+                Map<String, String> infoMap = new LinkedHashMap<>();
+                String featName = item.label.replaceAll("[?].*$", "").trim();
+                ClassFeatures.Feature src = null;
+                for (ClassFeatures.Feature f : ClassFeatures.ofClass(className)) if (f.name.equalsIgnoreCase(featName)) src = f;
+                for (String o : item.options) {
+                    String txt = src != null ? ClassFeatures.optionInfo(src, o) : GameData.toolInfo(o);
+                    if (txt != null && !txt.isEmpty()) infoMap.put(o, txt);
+                }
+                optionInfo = infoMap;
+                withInfo = !infoMap.isEmpty();
             } else {
                 int spellLevel = "CANTRIPS".equals(item.type) ? 0 : 1;
                 List<String> names = new ArrayList<>();
                 Map<String, String> infoMap = new LinkedHashMap<>();
-                for (Spell sp : Tags.visibleSpells(SpellData.classSpells(className, spellLevel, spellLevel))) {
+                for (Spell sp : Tags.visibleSpells(SpellData.classSpells(null, className, 1, spellLevel, spellLevel))) {
                     names.add(sp.name);
                     infoMap.put(sp.name, sp.infoText());
                 }
@@ -1224,8 +1233,7 @@ public class App {
         Map<String, Integer> stats = CharacterStorage.recStatsMap(rec);
         int profBonus = GameData.proficiencyBonus(level);
         Set<String> skillProfs = CharacterStorage.recSkillProficiencies(rec);
-        String[] saves = GameData.CLASS_SAVING_THROWS.get(characterClass);
-        Set<String> saveProfs = saves != null ? new LinkedHashSet<>(Arrays.asList(saves)) : new LinkedHashSet<>();
+        Set<String> saveProfs = ClassData.saveProficiencies(rec); // the class's, plus features (Slippery Mind, Disciplined Survivor)
         List<Map<String, Object>> feats = CharacterStorage.recFeats(rec);
         for (Map<String, Object> f : feats) {
             // Resilient grants saving throw proficiency in the ability it increased
@@ -1408,7 +1416,10 @@ public class App {
             String advFrom = advSaves.get(stat);
             saveRows.add(clickable(sheetProfRow(prof, signed(mod), fullName + (advFrom != null ? " (Adv.)" : ""), null, false), () -> {
                 String source = null;
-                if (saves != null && Arrays.asList(saves).contains(stat)) source = characterClass + " class";
+                String[] classSaves = GameData.CLASS_SAVING_THROWS.get(characterClass);
+                if (classSaves != null && Arrays.asList(classSaves).contains(stat)) source = characterClass + " class";
+                String featSrc = ClassFeatures.savingThrowSources(rec).get(stat);
+                if (featSrc != null) source = source == null ? featSrc : source + ", " + featSrc;
                 for (Map<String, Object> f : feats) {
                     if ("Resilient".equals(f.get("name")) && CharacterStorage.featStatIncreases(f).containsKey(stat)) {
                         source = source == null ? "Resilient feat" : source + ", Resilient feat";
@@ -2019,6 +2030,12 @@ public class App {
         ITEM_PRESETS.put("Candle", "For 1 hour, a lit Candle sheds Bright Light in a 5-foot radius and Dim Light for an additional 5 feet.");
         ITEM_PRESETS.put("Rope (50 ft.)", "Hempen rope. Placeholder description.");
         ITEM_PRESETS.put("Waterskin", "Holds 4 pints of liquid. Placeholder description.");
+    }
+
+    // "Package A — worth 72 GP" (the wizard's package picker)
+    static String classPackageLabel(Map<String, Object> pk) {
+        String n = CustomAssets.str(pk, "name");
+        return "Package " + n + " — worth " + ClassData.gpText(ClassData.packageValueGp(pk));
     }
 
     static int itemCount(String item) {
@@ -2710,6 +2727,26 @@ public class App {
         return showSheetOverlay(anchor, title, body, focus, null);
     }
 
+    // An overlay's body, scrolling once it's taller than the window (its natural size otherwise)
+    static JComponent overlayScroll(JComponent body, JComponent layers) {
+        if (body instanceof JScrollPane) return body;
+        JScrollPane sp = new JScrollPane(body) {
+            @Override
+            public Dimension getPreferredSize() {
+                Dimension p = body.getPreferredSize();
+                int maxH = Math.max(160, layers.getHeight() - 150);
+                if (p.height <= maxH) return new Dimension(p.width, p.height);
+                return new Dimension(p.width + getVerticalScrollBar().getPreferredSize().width + 4, maxH);
+            }
+        };
+        sp.setBorder(BorderFactory.createEmptyBorder());
+        sp.setOpaque(false);
+        sp.getViewport().setOpaque(false);
+        sp.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        sp.getVerticalScrollBar().setUnitIncrement(18);
+        return sp;
+    }
+
     // Same, and runs `onClose` once when the overlay closes, however it was closed
     static Runnable showSheetOverlay(Component anchor, String title, JComponent body, JComponent focus, Runnable onClose) {
         JRootPane root = SwingUtilities.getRootPane(anchor);
@@ -2743,7 +2780,7 @@ public class App {
         head.add(t, BorderLayout.CENTER);
         head.add(x, BorderLayout.EAST);
         card.add(head, BorderLayout.NORTH);
-        card.add(body, BorderLayout.CENTER);
+        card.add(overlayScroll(body, layers), BorderLayout.CENTER);
         card.addMouseListener(new MouseAdapter() { }); // swallow clicks so they don't reach the backdrop
         scrim.add(card);
 
@@ -3044,7 +3081,7 @@ public class App {
     static SlotState recSlotState(Map<?, ?> rec) {
         SlotState s = new SlotState();
         Map<String, Integer> classLevels = CharacterStorage.recClassLevels(rec);
-        s.max = SpellData.spellSlots(classLevels);
+        s.max = SpellData.spellSlots(ClassData.casterLevels(rec));
         Object u = rec.get("spellSlotsUsed");
         if (u instanceof Map) {
             for (int i = 1; i <= 9; i++) {
@@ -3052,9 +3089,9 @@ public class App {
                 if (v instanceof Number) s.used[i - 1] = Math.max(0, Math.min(s.max[i - 1], ((Number) v).intValue()));
             }
         }
-        int warlock = classLevels.getOrDefault("Warlock", 0);
-        s.pactMax = SpellData.pactSlotCount(warlock);
-        s.pactLevel = SpellData.pactSlotLevel(warlock);
+        int pact = SpellData.pactLevel(ClassData.casterLevels(rec)); // levels in Pact Magic classes
+        s.pactMax = SpellData.pactSlotCount(pact);
+        s.pactLevel = SpellData.pactSlotLevel(pact);
         Integer pu = CharacterStorage.recInt(rec, "pactSlotsUsed");
         s.pactUsed = pu == null ? 0 : Math.max(0, Math.min(s.pactMax, pu));
         return s;
@@ -3088,7 +3125,7 @@ public class App {
         };
 
         List<String> casters = new ArrayList<>();
-        for (String cls : classLevels.keySet()) if (SpellData.isCaster(cls)) casters.add(cls);
+        for (String cls : classLevels.keySet()) if (ClassData.isCaster(rec, cls)) casters.add(cls);
 
         // ---- Collect every spell the character has, merged by name ----
         LinkedHashMap<String, SheetSpell> entries = new LinkedHashMap<>();
@@ -3130,7 +3167,7 @@ public class App {
 
         List<JComponent> blocks = new ArrayList<>();
         blocks.add(spellHeaderCard(rec, casters, classLevels, classSpells, always, stats, pb));
-        if (slots.any()) blocks.add(spellSlotsCard(slots, classLevels, saveSlots));
+        if (slots.any()) blocks.add(spellSlotsCard(slots, ClassData.casterLevels(rec), saveSlots));
 
         if (entries.isEmpty()) {
             JLabel none = new JLabel("<html><div style='width:600px'>No spells yet. Spellcasting classes choose spells "
@@ -3162,7 +3199,7 @@ public class App {
         rows.setOpaque(false);
 
         List<String[]> rowSpecs = new ArrayList<>(); // {class, ability}
-        for (String cls : casters) rowSpecs.add(new String[]{cls, SpellData.CASTING_ABILITY.get(cls)});
+        for (String cls : casters) rowSpecs.add(new String[]{cls, ClassData.castingAbility(rec, cls)});
         if (casters.isEmpty() && !always.isEmpty()) {
             // Species / feat spells: the ability is chosen from INT, WIS, or CHA; assume the highest.
             String best = "INT";
@@ -3191,22 +3228,23 @@ public class App {
             tiles.setOpaque(false);
 
             String classSub = cls == null ? "From species & feats" : "Level " + clsLevel
-                    + (SpellData.PACT.equals(SpellData.CASTER_TYPE.get(cls)) ? " · Pact Magic" : "");
+                    + (SpellData.isPact(ClassData.casterKey(rec, cls)) ? " · Pact Magic" : "");
             tiles.add(clickable(spellTile(cls == null ? "Innate" : cls, classSub.toUpperCase()), () -> {
                 if (cls == null) {
                     showInfoOverlay(tiles, "Innate Spellcasting", "Species & feats",
                             "Spells granted by your species, lineage, or feats are always prepared. When you gain them you choose "
                                     + "Intelligence, Wisdom, or Charisma as their spellcasting ability; the sheet uses your highest.", null);
                 } else {
-                    String type = SpellData.CASTER_TYPE.get(cls);
+                    String type = SpellData.CASTER_TYPE.get(ClassData.casterKey(rec, cls));
                     String kind = SpellData.FULL.equals(type) ? "Full caster: every class level counts toward your spell slots."
                             : SpellData.HALF.equals(type) ? "Half caster: half your class levels (rounded up) count toward your spell slots."
+                            : SpellData.THIRD.equals(type) ? "Third caster (from your subclass): a third of your class levels count toward your spell slots."
                             : "Pact Magic: a few slots that are always your highest slot level and return on a Short or Long Rest.";
                     String[] info = GameData.CLASS_INFO.get(cls);
                     showInfoOverlay(tiles, cls + " Spellcasting", "Level " + clsLevel,
                             (info != null ? info[1] + "\n\n" : "") + kind,
                             Arrays.asList(row("Spellcasting ability", abName),
-                                    row("Highest spell level", SpellData.maxSpellLevel(cls, clsLevel) == 0 ? "—" : String.valueOf(SpellData.maxSpellLevel(cls, clsLevel)))));
+                                    row("Highest spell level", ClassData.maxSpellLevel(rec, cls, clsLevel) == 0 ? "—" : String.valueOf(ClassData.maxSpellLevel(rec, cls, clsLevel)))));
                 }
             }));
             tiles.add(clickable(spellTile(ab + " " + signed(mod), "SPELLCASTING ABILITY"), () ->
@@ -3231,20 +3269,20 @@ public class App {
                 int preparedCount = 0;
                 for (String n : lists.get("prepared")) if (!always.containsKey(n)) preparedCount++;
                 final int prepared = preparedCount;
-                int maxPrepared = SpellData.preparedCount(cls, clsLevel);
+                int maxPrepared = ClassData.preparedCount(rec, cls, clsLevel);
+                String ckey = ClassData.casterKey(rec, cls);
                 tiles.add(clickable(spellTile(prepared + " / " + maxPrepared, "PREPARED SPELLS"), () -> {
-                    String rule = "Bard".equals(cls) || "Sorcerer".equals(cls) || "Warlock".equals(cls)
+                    // the class's caster type (Magic tab): Learned, Spellbook or Prepared
+                    String rule = SpellData.isLearned(ckey)
                             ? "When you gain a " + cls + " level you can replace one of these spells with another " + cls + " spell."
-                            : "Wizard".equals(cls) ? "After a Long Rest you can change your prepared spells to any spells in your spellbook."
-                            : "Paladin".equals(cls) || "Ranger".equals(cls) || "Artificer".equals(cls)
-                            ? "After a Long Rest you can replace one prepared spell with another " + cls + " spell."
-                            : "After a Long Rest you can change your prepared spells to any " + cls + " spells.";
+                            : SpellData.isPreparedFromBook(ckey) ? "After a Long Rest you can change your prepared spells to any spells in your spellbook."
+                            : "After a Long Rest you can change your prepared spells to other " + cls + " spells.";
                     showInfoOverlay(tiles, "Prepared Spells", cls + " level " + clsLevel,
                             "The leveled spells you can cast. The number grows as you gain " + cls + " levels (2024 table). "
                                     + "Always-prepared spells from species, feats, and class features don't count against it.\n\n" + rule,
                             Arrays.asList(row("Prepared", String.valueOf(prepared)), row("Allowed at this level", String.valueOf(maxPrepared))));
                 }));
-                int maxCantrips = SpellData.cantripsKnown(cls, clsLevel);
+                int maxCantrips = ClassData.cantripsKnown(rec, cls, clsLevel);
                 if (maxCantrips > 0 || !lists.get("cantrips").isEmpty()) {
                     int known = lists.get("cantrips").size();
                     tiles.add(clickable(spellTile(known + " / " + maxCantrips, "CANTRIPS"), () ->
@@ -3252,11 +3290,12 @@ public class App {
                                     "Cantrips can be cast at will, without a spell slot. You learn more at higher " + cls + " levels.",
                                     Arrays.asList(row("Known", String.valueOf(known)), row("Allowed at this level", String.valueOf(maxCantrips))))));
                 }
-                if (SpellData.isPreparedFromBook(cls)) {
+                if (SpellData.isPreparedFromBook(ckey)) {
                     int book = lists.get("spellbook").size();
+                    int[] bs = SpellData.SPELLBOOK_SIZE.getOrDefault(ckey, new int[]{6, 2});
                     tiles.add(clickable(spellTile(String.valueOf(book), "SPELLBOOK"), () ->
-                            showInfoOverlay(tiles, "Spellbook", "Wizard",
-                                    "Your spellbook holds the Wizard spells you've learned: six at level 1, plus two more each Wizard level. "
+                            showInfoOverlay(tiles, "Spellbook", cls,
+                                    "Your spellbook holds the " + cls + " spells you've learned: " + bs[0] + " at level 1, plus " + bs[1] + " more each " + cls + " level. "
                                             + "You prepare spells from it, and can cast its Ritual spells without preparing them.",
                                     Collections.singletonList(row("Spells in book", String.valueOf(book))))));
                 }
@@ -3310,10 +3349,10 @@ public class App {
             }));
         }
         if (slots.pactMax > 0) {
-            int warlock = classLevels.getOrDefault("Warlock", 0);
+            int pactLv = SpellData.pactLevel(classLevels); // classLevels here are caster keys (ClassData.casterLevels)
             JLabel name = slotRowLabel("Pact (" + SpellData.ordinal(slots.pactLevel) + ")");
-            clickable(name, () -> showInfoOverlay(name, "Pact Magic Slots", "Warlock level " + warlock,
-                    "Warlock slots are always level " + slots.pactLevel + " at your Warlock level, so every spell you cast with one is cast at that level. "
+            clickable(name, () -> showInfoOverlay(name, "Pact Magic Slots", "Pact Magic level " + pactLv,
+                    "Pact Magic slots are always level " + slots.pactLevel + " at your level, so every spell you cast with one is cast at that level. "
                             + "They return when you finish a Short or Long Rest. They can also power spells from your other classes.",
                     Arrays.asList(row("Slots", String.valueOf(slots.pactMax)), row("Slot level", String.valueOf(slots.pactLevel)),
                             row("Remaining", String.valueOf(slots.pactRemaining())))));
@@ -3481,11 +3520,11 @@ public class App {
         if (ss.always) badgeList.add(spellBadge("ALWAYS PREPARED", SPELL_ALWAYS, () -> showInfoOverlay(card, "Always Prepared", sourceText,
                 "This spell is granted by " + sourceText + ". It's always prepared and doesn't count against the number of spells you can prepare."
                         + " Species and feat spells can usually also be cast once per Long Rest without a slot.", null)));
-        if (ss.bookOnly) badgeList.add(spellBadge("SPELLBOOK", TEXT_MUTED, () -> showInfoOverlay(card, "In Spellbook (Not Prepared)", "Wizard",
+        if (ss.bookOnly) badgeList.add(spellBadge("SPELLBOOK", TEXT_MUTED, () -> showInfoOverlay(card, "In Spellbook (Not Prepared)", "Spellbook",
                 "This spell is in your spellbook but isn't prepared, so you can't cast it with a slot today. Change your prepared spells after a Long Rest. "
                         + "Ritual spells in your spellbook can still be cast as Rituals.", null)));
-        if (ss.arcanum) badgeList.add(spellBadge("MYSTIC ARCANUM · 1/LONG REST", new Color(170, 120, 220), () -> showInfoOverlay(card, "Mystic Arcanum", "Warlock",
-                "Your patron grants one spell of this level. You can cast it once without a spell slot, and regain the use when you finish a Long Rest.", null)));
+        if (ss.arcanum) badgeList.add(spellBadge("MYSTIC ARCANUM · 1/LONG REST", new Color(170, 120, 220), () -> showInfoOverlay(card, "Mystic Arcanum", "Class ability",
+                "A class ability grants one spell of this level. You can cast it once without a spell slot, and regain the use when you finish a Long Rest.", null)));
         if (sp != null) {
             if (sp.concentration) badgeList.add(spellBadge("C", new Color(120, 170, 230), () -> showConcentrationInfo(card)));
             if (sp.ritual) badgeList.add(spellBadge("R", new Color(200, 160, 90), () -> showRitualInfo(card)));
@@ -5334,6 +5373,14 @@ public class App {
                     List<String> prevVals = draft.classChoices.get(item.label);
                     // Cantrip labels changed with the 2024 counts; fall back to the saved cantrip list
                     if ((prevVals == null || prevVals.isEmpty()) && "CANTRIPS".equals(item.type)) prevVals = draft.cantripsKnown;
+                    // older characters saved these under other labels ("Skills? (2)", "Spells? (4)")
+                    if ((prevVals == null || prevVals.isEmpty()) && "SKILLS".equals(item.type)) {
+                        for (Map.Entry<String, List<String>> en : draft.classChoices.entrySet()) {
+                            String k = en.getKey().toLowerCase();
+                            if (k.startsWith("skills") || k.startsWith("which skills")) prevVals = en.getValue();
+                        }
+                    }
+                    if ((prevVals == null || prevVals.isEmpty()) && "SPELLS1".equals(item.type) && !item.label.startsWith("Spells known")) prevVals = draft.spellsKnown;
                     if (prevVals != null && !prevVals.isEmpty() && justAdded.setSelections != null) {
                         justAdded.setSelections.accept(prevVals);
                     }
@@ -5565,23 +5612,25 @@ public class App {
             equipClassChoiceContentWrap.removeAll();
             equipClassInfoTitle.setText("Equipment");
             equipClassInfoText.setText("Click the (i) next to a package to see what it contains.");
-            EquipmentPackage pkg = GameData.CLASS_EQUIPMENT.get(draft.characterClass);
-            Integer bGold = GameData.CLASS_PACKAGE_B_GOLD.get(draft.characterClass);
-            int bGoldVal = bGold != null ? bGold : 0;
+            // the class's packages (A, B, C...), each with its items, gold and what it's worth
             Map<String, String> infoMap = new LinkedHashMap<>();
-            infoMap.put("Package A", pkg != null ? WeaponData.describeEquipmentPackageA(pkg) : "No package available.");
-            infoMap.put("Package B", "Skip the equipment list and take " + bGoldVal + " GP instead.");
-            CheckListResult cl = buildCheckListPanel(
-                    Arrays.asList("Package A", "Package B (" + bGoldVal + " GP)"), 1,
-                    infoMap, equipClassInfoTitle, equipClassInfoText, false, 2, null);
+            List<String> labels = new ArrayList<>();
+            for (Map<String, Object> pk : ClassData.packages(draft.characterClass)) {
+                String label = classPackageLabel(pk);
+                labels.add(label);
+                infoMap.put(label, ClassData.packageText(pk));
+            }
+            if (labels.isEmpty()) {
+                labels.add("No starting equipment");
+                infoMap.put("No starting equipment", "This class has no starting equipment packages.");
+            }
+            CheckListResult cl = buildCheckListPanel(labels, 1,
+                    infoMap, equipClassInfoTitle, equipClassInfoText, false, Math.min(6, labels.size()), null);
             cl.component.setAlignmentX(Component.LEFT_ALIGNMENT);
             equipClassChoiceContentWrap.add(cl.component, BorderLayout.NORTH);
             classPackageSupplierHolder.set(0, cl.getSelected);
-            if ("A".equals(draft.classPackage)) {
-                cl.setSelected.accept(Collections.singletonList("Package A"));
-            } else if ("B".equals(draft.classPackage)) {
-                cl.setSelected.accept(Collections.singletonList("Package B (" + bGoldVal + " GP)"));
-            }
+            Map<String, Object> prev = ClassData.pkg(draft.characterClass, draft.classPackage);
+            if (prev != null) cl.setSelected.accept(Collections.singletonList(classPackageLabel(prev)));
             equipClassChoiceContentWrap.revalidate();
             equipClassChoiceContentWrap.repaint();
         };
@@ -5634,7 +5683,7 @@ public class App {
             equipClassDetailRendered.clear();
             equipClassDetailInfoTitle.setText("Item Details");
             equipClassDetailInfoText.setText("Click the (i) next to an option to see its details here.");
-            EquipmentPackage pkg = GameData.CLASS_EQUIPMENT.get(draft.characterClass);
+            EquipmentPackage pkg = null; // class packages are fixed lists now (the class editor has no sub-choices)
             if (pkg != null) {
                 for (EquipmentChoice c : pkg.choices) {
                     List<String> options = c.weaponPool != null ? Tags.visible(CustomAssets.WEAPONS, WeaponData.weaponsInPool(c.weaponPool)) : Arrays.asList(c.options);
@@ -5728,23 +5777,13 @@ public class App {
                 equipClassInfoText.setText("Please select Package A or Package B before continuing.");
                 return;
             }
-            boolean isA = sel.get(0).startsWith("Package A");
-            draft.classPackage = isA ? "A" : "B";
-            EquipmentPackage pkg = GameData.CLASS_EQUIPMENT.get(draft.characterClass);
-            Integer bGold = GameData.CLASS_PACKAGE_B_GOLD.get(draft.characterClass);
-            if (isA) {
-                if (pkg != null && !pkg.choices.isEmpty()) {
-                    rebuildEquipClassDetail.run();
-                    innerCardLayout.show(innerCards, "EQUIP_CLASS_DETAIL");
-                    return;
-                }
-                classEquipItems.clear();
-                if (pkg != null) classEquipItems.addAll(pkg.fixedItems);
-                classGoldHolder[0] = pkg != null ? pkg.gold : 0;
-            } else {
-                classEquipItems.clear();
-                classGoldHolder[0] = bGold != null ? bGold : 0;
-            }
+            Map<String, Object> chosenPkg = null;
+            for (Map<String, Object> pk : ClassData.packages(draft.characterClass)) if (classPackageLabel(pk).equals(sel.get(0))) chosenPkg = pk;
+            draft.classPackage = chosenPkg == null ? "" : CustomAssets.str(chosenPkg, "name");
+            classEquipItems.clear();
+            classEquipItems.addAll(ClassData.packageItems(chosenPkg)); // packs opened into their contents
+            classGoldHolder[0] = chosenPkg == null ? 0 : CustomAssets.intVal(chosenPkg, "gold", 0);
+            if (false) rebuildEquipClassDetail.run(); // (kept for background-style sub-choices)
             draft.equipment.clear();
             draft.equipment.addAll(bgEquipItems);
             draft.equipment.addAll(classEquipItems);
@@ -5772,7 +5811,7 @@ public class App {
                 }
             }
             draft.classPackage = "A";
-            EquipmentPackage pkg = GameData.CLASS_EQUIPMENT.get(draft.characterClass);
+            EquipmentPackage pkg = null;
             classEquipItems.clear();
             if (pkg != null) classEquipItems.addAll(pkg.fixedItems);
             for (RenderedItem ri : equipClassDetailRendered) classEquipItems.addAll(ri.getSelections.get());

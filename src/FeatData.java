@@ -110,35 +110,22 @@ static Feat lookup(String name) {
 // Level-up rules
 // ---------------------------------------------------------------
 
-// Class levels (the level BEING REACHED in that class) that grant a feat choice.
-static final int[] STANDARD_FEAT_LEVELS = {4, 8, 12, 16};
-static final Map<String, int[]> EXTRA_FEAT_LEVELS = new LinkedHashMap<>();
-static final int EPIC_BOON_LEVEL = 19;
-static {
-    EXTRA_FEAT_LEVELS.put("Fighter", new int[]{6, 14});
-    EXTRA_FEAT_LEVELS.put("Rogue", new int[]{10});
-}
-
+// Which class levels grant a feat comes from each class's "ASI / Feat" abilities (ClassData.featAt).
 static final int MAX_LEVEL = 20;
 
+// The class level BEING REACHED grants an ASI / feat choice
 static boolean grantsFeat(String className, int newClassLevel) {
-    for (int l : STANDARD_FEAT_LEVELS) if (l == newClassLevel) return true;
-    int[] extra = EXTRA_FEAT_LEVELS.get(className);
-    if (extra != null) for (int l : extra) if (l == newClassLevel) return true;
-    return false;
+    return ClassData.featAt(className, newClassLevel) == 1;
 }
 
-static boolean grantsEpicBoon(int newClassLevel) {
-    return newClassLevel == EPIC_BOON_LEVEL;
+// ...or an Epic Boon (an ASI / Feat ability marked Epic Boon)
+static boolean grantsEpicBoon(String className, int newClassLevel) {
+    return ClassData.featAt(className, newClassLevel) == 2;
 }
 
-// Classes that can be picked when multiclassing (excludes homebrew/custom placeholders).
+// Classes that can be picked when multiclassing (every official and homebrew class)
 static List<String> multiclassOptions() {
-    List<String> out = new ArrayList<>();
-    for (String c : GameData.CLASS_INFO.keySet()) {
-        if (GameData.hitDieMax(c) > 0) out.add(c);
-    }
-    return out;
+    return ClassData.names();
 }
 
 // Groups class levels into a hit dice pool string, e.g. {Barbarian:2, Fighter:1, Paladin:1} -> "2d12 + 2d10"

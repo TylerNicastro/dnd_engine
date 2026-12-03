@@ -57,6 +57,7 @@ private int shownLimit = PAGE;
 private final javax.swing.Timer searchTimer;
 
 private final JPanel editorHolder = new JPanel(new BorderLayout());
+private final JPanel viewHolder = new JPanel(new BorderLayout()); // a class's full page (ClassView)
 
 AssetLibraryPanel(CardLayout outerLayout, JPanel outerCards, MapEditorPanel mapEditor) {
     this.outerLayout = outerLayout;
@@ -74,6 +75,8 @@ AssetLibraryPanel(CardLayout outerLayout, JPanel outerCards, MapEditorPanel mapE
     inner.add(buildListView(), "LIST");
     editorHolder.setBackground(App.SHEET_BG);
     inner.add(editorHolder, "EDIT");
+    viewHolder.setBackground(App.SHEET_BG);
+    inner.add(viewHolder, "VIEW");
     panel.add(inner, BorderLayout.CENTER);
     panel.addComponentListener(new ComponentAdapter() {
         @Override
@@ -215,7 +218,7 @@ private JComponent buildListView() {
     App.styleAccentButton(createButton);
     createButton.setFont(new Font("SansSerif", Font.BOLD, 13));
     createButton.setBorder(BorderFactory.createEmptyBorder(7, 14, 7, 14));
-    createButton.addActionListener(e -> openEditor(category, null));
+    createButton.addActionListener(e -> openEditor(category, null)); // Classes: the template picker first (ClassEditor)
     packButtons.add(importBtn);
     packButtons.add(exportBtn);
     packButtons.add(createButton);
@@ -793,7 +796,10 @@ static String categoryBlurb(String cat) {
         case CustomAssets.FEATS: return "General feats and Epic Boons are offered at level up; Origin feats can be given to backgrounds.";
         case CustomAssets.BACKGROUNDS: return "Backgrounds appear in the character creation wizard with their skills, tools, origin feat and equipment.";
         case CustomAssets.SPECIES: return "Species appear in the character creation wizard and set size, speed, darkvision, languages and traits.";
-        case CustomAssets.CLASSES: return "Classes appear in character creation and level up, with hit die, saves, skills, spellcasting and level 1-20 features.";
+        case CustomAssets.CLASSES: return "Classes appear in character creation and level up. Build one from a template (Full Caster, Half Caster or Martial): base info and "
+                + "starting packages, proficiencies, magic, abilities at each level 1-20, and subclasses. Every official class is built the same way; duplicate one to start from it.";
+        case CustomAssets.LISTS: return "Spell lists that classes can choose from or always have prepared (\"Sorcerer Level 1 Spell List\", \"Druid Circle of the Moon Spell List\"...). "
+                + "A class's Magic List Unlock ability opens a list to it. The official class and subclass lists are here, tagged.";
         case CustomAssets.SUBCLASSES: return "Subclasses are offered when a character reaches the right level in the parent class during level up.";
         default: return "";
     }
@@ -861,6 +867,9 @@ private JComponent assetRow(Entry e, boolean showCategory) {
     actions.add(iconButton("Tags", "Edit tags", () -> showTagEditor(row, cat, e.name, a, this::refresh)));
     Map<String, Object> beast = a == null && CustomAssets.NPCS.equals(cat) ? BeastData.byName(e.name) : null;
     if (beast != null) actions.add(iconButton("⧉", "Copy to Homebrew (an editable copy)", () -> copyBeast(beast)));
+    if (a == null && (CustomAssets.CLASSES.equals(cat) || CustomAssets.LISTS.equals(cat))) {
+        actions.add(iconButton("⧉", "Duplicate to Homebrew (an editable copy)", () -> copyOfficial(cat, e.name)));
+    }
     if (a != null) {
         actions.add(iconButton("✎", "Edit", () -> openEditor(cat, a)));
         actions.add(iconButton("⧉", "Duplicate", () -> duplicate(cat, id)));
@@ -870,6 +879,13 @@ private JComponent assetRow(Entry e, boolean showCategory) {
 
     // Maps launch straight into the viewer; everything else opens its detail overlay
     App.clickableCard(row, () -> {
+        if (CustomAssets.CLASSES.equals(cat)) { showClassView(a != null ? a : ClassData.official(e.name), null); return; }
+        if (CustomAssets.SUBCLASSES.equals(cat) && a == null) {
+            Object[] sp = ClassData.officialSubclass(e.name);
+            if (sp != null) showClassView(ClassData.official(String.valueOf(sp[0])), e.name);
+            return;
+        }
+        if (CustomAssets.LISTS.equals(cat)) { showListDetail(row, a != null ? a : ClassData.officialList(e.name), a != null ? actionsFor(cat, a) : officialListActions(row, e.name)); return; }
         if (beast != null) showBeastDetail(row, beast);
         else if (a == null) showBuiltinDetail(row, cat, e.name, this::refresh);
         else if (CustomAssets.MAPS.equals(cat)) openMap(id, false);
@@ -929,6 +945,155 @@ private DetailActions actionsFor(String cat, Map<String, Object> a) {
     return act;
 }
 
+// An editable homebrew copy of an official class (with its subclasses) or list, opened in the editor
+private void copyOfficial(String cat, String name) {
+    Map<String, Object> copy = CustomAssets.copyOfficial(cat, name);
+    if (copy == null) return;
+    statusLabel.setText("Copied \"" + name + "\" to your homebrew " + CustomAssets.noun(cat, true) + " as \"" + CustomAssets.str(copy, "name") + "\".");
+    refresh();
+    openEditor(cat, copy);
+}
+
+private DetailActions officialListActions(Component anchor, String name) {
+    DetailActions act = new DetailActions();
+    act.official = true;
+    act.copy = () -> copyOfficial(CustomAssets.LISTS, name);
+    act.tags = () -> showTagEditor(anchor, CustomAssets.LISTS, name, null, this::refresh);
+    return act;
+}
+
+// A class's full page (official or homebrew); `focusSubclass` opens it on that subclass
+private void showClassView(Map<String, Object> a, String focusSubclass) {
+    if (a == null) return;
+    boolean official = ClassData.isOfficial(a);
+    String name = CustomAssets.str(a, "name"), id = CustomAssets.str(a, "id");
+    category = CustomAssets.CLASSES;
+    ClassView.Actions act = new ClassView.Actions();
+    act.back = () -> { innerLayout.show(inner, "LIST"); refresh(); };
+    act.tags = () -> showTagEditor(viewHolder, CustomAssets.CLASSES, name, official ? null : a,
+            () -> showClassView(official ? ClassData.official(name) : CustomAssets.find(CustomAssets.CLASSES, id), focusSubclass));
+    act.duplicate = () -> {
+        if (official) { copyOfficial(CustomAssets.CLASSES, name); return; }
+        Map<String, Object> c = CustomAssets.duplicate(CustomAssets.CLASSES, id);
+        if (c != null) { statusLabel.setText("Duplicated as \"" + CustomAssets.str(c, "name") + "\"."); openEditor(CustomAssets.CLASSES, c); }
+    };
+    act.edit = () -> openEditor(CustomAssets.CLASSES, CustomAssets.find(CustomAssets.CLASSES, id));
+    act.delete = () -> confirmDelete(viewHolder, CustomAssets.CLASSES, a);
+    viewHolder.removeAll();
+    viewHolder.add(ClassView.build(a, act, focusSubclass), BorderLayout.CENTER);
+    viewHolder.revalidate();
+    viewHolder.repaint();
+    innerLayout.show(inner, "VIEW");
+}
+
+// A spell list: its spells by level (click one for its card), what it includes, and who unlocks it
+static void showListDetail(Component anchor, Map<String, Object> list, DetailActions actions) {
+    if (list == null) return;
+    boolean official = ClassData.isOfficial(list);
+    String name = CustomAssets.str(list, "name");
+    JPanel body = new JPanel();
+    body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+    body.setOpaque(false);
+    List<String> tags = official ? Tags.tagsOfBuiltin(CustomAssets.LISTS, name) : Tags.tagsOfAsset(CustomAssets.LISTS, list);
+    JLabel kind = new JLabel(((official ? "Official List" : "Homebrew List") + " · " + CustomAssets.listSummary(list)).toUpperCase());
+    kind.setForeground(App.TEXT_MUTED);
+    kind.setFont(new Font("SansSerif", Font.BOLD, 11));
+    add(body, kind);
+    if (!CustomAssets.str(list, "description").isEmpty()) {
+        JEditorPane d = App.conditionLinkedText(CustomAssets.str(list, "description"), 460, 13, App.TEXT_LIGHT, null);
+        add(body, d);
+    }
+    List<String> from = CustomAssets.list(list, "fromClasses");
+    if (!from.isEmpty()) {
+        JPanel sec = section("Includes every spell tagged for");
+        JPanel chips = new JPanel(new WrapLayout(FlowLayout.LEFT, 4, 4));
+        chips.setOpaque(false);
+        for (String c : from) chips.add(ClassView.chip(c, () -> openLink(chips, CustomAssets.LINK_CLASS, c)));
+        chips.setAlignmentX(Component.LEFT_ALIGNMENT);
+        sec.add(chips);
+        add(body, sec);
+    }
+    Map<Integer, List<Spell>> byLevel = new TreeMap<>();
+    for (String n : ClassData.listSpells(list)) {
+        Spell sp = SpellData.lookup(n);
+        if (sp != null) byLevel.computeIfAbsent(sp.level, k -> new ArrayList<>()).add(sp);
+    }
+    for (Map.Entry<Integer, List<Spell>> en : byLevel.entrySet()) {
+        JPanel sec = section((en.getKey() == 0 ? "Cantrips" : "Level " + en.getKey()) + " (" + en.getValue().size() + ")");
+        JPanel chips = new JPanel(new WrapLayout(FlowLayout.LEFT, 4, 4));
+        chips.setOpaque(false);
+        for (Spell sp : en.getValue()) chips.add(ClassView.chip(sp.name, () -> App.showSpellOverlay(chips, sp, sp.name, name, false)));
+        chips.setAlignmentX(Component.LEFT_ALIGNMENT);
+        sec.add(chips);
+        add(body, sec);
+    }
+    List<String> missing = new ArrayList<>();
+    for (String n : CustomAssets.list(list, "spells")) if (SpellData.lookup(n) == null) missing.add(n);
+    if (!missing.isEmpty()) {
+        JLabel m = new JLabel("<html><div style='width:460px'>Not in the spell data yet (they join the list once a spell of that name exists): "
+                + App.escapeHtml(String.join(", ", missing)) + "</div></html>");
+        m.setForeground(App.TEXT_MUTED);
+        m.setFont(new Font("SansSerif", Font.ITALIC, 12));
+        m.setBorder(new EmptyBorder(8, 0, 0, 0));
+        add(body, m);
+    }
+    // where it comes from: every class / subclass ability that unlocks it
+    List<String> users = new ArrayList<>();
+    for (String cn : ClassData.names()) {
+        Map<String, Object> ca = ClassData.get(cn);
+        for (ClassFeatures.Feature f : ClassFeatures.fromAsset(ca)) if (name.equalsIgnoreCase(f.list) || unlocksVia(f, name)) users.add(cn + " " + f.level + " (" + f.name + ")");
+        for (Map<String, Object> s : ClassData.subclasses(cn)) {
+            for (ClassFeatures.Feature f : ClassFeatures.fromAsset(s)) if (name.equalsIgnoreCase(f.list) || unlocksVia(f, name)) users.add(CustomAssets.str(s, "name") + " " + f.level + " (" + f.name + ")");
+        }
+    }
+    if (!users.isEmpty()) {
+        JPanel sec = section("Unlocked by");
+        for (String u : users) {
+            JLabel l = new JLabel("• " + u);
+            l.setForeground(App.TEXT_LIGHT);
+            l.setFont(new Font("SansSerif", Font.PLAIN, 13));
+            l.setAlignmentX(Component.LEFT_ALIGNMENT);
+            App.clickable(l, () -> App.showInfoOverlay(l, u, name, "This class or subclass ability opens the list (Magic List Unlock).", null));
+            sec.add(l);
+        }
+        add(body, sec);
+    }
+    add(body, tagSection(tags));
+    JScrollPane scroll = detailScroll(anchor, body);
+    JPanel wrap = new JPanel(new BorderLayout(0, 12));
+    wrap.setOpaque(false);
+    wrap.add(scroll, BorderLayout.CENTER);
+    Runnable[] close = new Runnable[1];
+    if (actions != null) {
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        buttons.setOpaque(false);
+        if (actions.official) {
+            JButton t = App.overlayButton("Edit Tags", false), c = App.overlayButton("Duplicate to Homebrew", true);
+            t.addActionListener(e -> { close[0].run(); actions.tags.run(); });
+            c.addActionListener(e -> { close[0].run(); actions.copy.run(); });
+            buttons.add(t);
+            buttons.add(c);
+        } else {
+            JButton del = App.overlayButton("Delete", false), dup = App.overlayButton("Duplicate", false), edit = App.overlayButton("Edit", true);
+            del.setForeground(App.ACCENT_HOVER);
+            del.addActionListener(e -> { close[0].run(); actions.delete.accept(anchor); });
+            dup.addActionListener(e -> { close[0].run(); actions.duplicate.run(); });
+            edit.addActionListener(e -> { close[0].run(); actions.edit.run(); });
+            buttons.add(del);
+            buttons.add(dup);
+            buttons.add(edit);
+        }
+        wrap.add(buttons, BorderLayout.SOUTH);
+    }
+    close[0] = App.showSheetOverlay(anchor, name, wrap, null);
+}
+
+// An Options feature whose picked option unlocks the list (Circle of the Land's land types)
+private static boolean unlocksVia(ClassFeatures.Feature f, String list) {
+    for (ClassFeatures.Feature it : f.items) if (list.equalsIgnoreCase(it.list)) return true;
+    return false;
+}
+
 private void duplicate(String cat, String id) {
     Map<String, Object> copy = CustomAssets.duplicate(cat, id);
     refresh();
@@ -948,6 +1113,7 @@ private void confirmDelete(Component anchor, String cat, Map<String, Object> a) 
             "Delete", () -> {
                 CustomAssets.delete(cat, CustomAssets.str(a, "id"));
                 statusLabel.setText("Deleted \"" + name + "\".");
+                innerLayout.show(inner, "LIST");
                 refresh();
             });
 }
@@ -1862,7 +2028,8 @@ static JComponent featureCard(String owner, ClassFeatures.Feature fe) {
             BorderFactory.createCompoundBorder(new EmptyBorder(0, 0, 4, 0), BorderFactory.createMatteBorder(0, 3, 0, 0, App.GOLD)),
             new EmptyBorder(6, 10, 6, 10)));
     card.setAlignmentX(Component.LEFT_ALIGNMENT);
-    String sub = "Level " + fe.level + " · " + ClassFeatures.activationShort(fe.activation);
+    String sub = ClassFeatures.K_RESOURCE.equals(fe.kind) ? "Class Resource · from level " + fe.level
+            : "Level " + fe.level + " · " + ClassFeatures.activationShort(fe.activation);
     JLabel l = new JLabel("<html><div style='width:390px'><b style='color:#d4af37'>" + App.escapeHtml(fe.name) + "</b>"
             + " <span style='color:#aaa5a0; font-size:9px'>" + App.escapeHtml(sub.toUpperCase()) + "</span>"
             + (fe.description.isEmpty() ? "" : "<br>" + App.escapeHtml(CustomAssets.snippet(fe.description, 140)))
@@ -1935,6 +2102,25 @@ void openEditor(String cat, Map<String, Object> existing) {
 // `fromDraft`: `existing` is a saved draft (CustomAssets.drafts). Finishing it validates, saves the asset and drops the draft.
 void openEditor(String cat, Map<String, Object> existing, boolean fromDraft) {
     category = cat; // e.g. editing a search result from another tab
+    if (CustomAssets.CLASSES.equals(cat)) { // the tabbed class editor (template picker first for a new class)
+        ClassEditor.Host host = new ClassEditor.Host() {
+            public void show(JComponent editor) {
+                editorHolder.removeAll();
+                editorHolder.add(editor, BorderLayout.CENTER);
+                editorHolder.revalidate();
+                editorHolder.repaint();
+                innerLayout.show(inner, "EDIT");
+            }
+            public void done(String status) {
+                statusLabel.setText(status);
+                innerLayout.show(inner, "LIST");
+                refresh();
+            }
+        };
+        if (existing == null) ClassEditor.openNew(host);
+        else ClassEditor.open(host, existing, fromDraft ? CustomAssets.find(cat, CustomAssets.str(existing, "id")) == null : false, fromDraft);
+        return;
+    }
     boolean isNew = existing == null || (fromDraft && CustomAssets.find(cat, CustomAssets.str(existing, "id")) == null);
     Map<String, Object> base = existing == null ? CustomAssets.newAsset(cat) : CustomAssets.deepCopy(existing);
     base.remove("draftSaved");

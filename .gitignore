@@ -13,6 +13,7 @@ web/dnd_engine-desktop.zip
 web/weapons.json
 web/spells.json
 web/beasts.json
+web/classes.json
 web/art/
 
 bin/

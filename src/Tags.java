@@ -42,7 +42,6 @@ static {
     SOURCES.put(key(CustomAssets.SPELLS, "Mind Sliver"), TCOE);
     for (String f : new String[]{"Chef", "Crusher", "Fey-Touched", "Piercer", "Poisoner", "Shadow-Touched", "Skill Expert",
             "Slasher", "Telekinetic", "Telepathic"}) SOURCES.put(key(CustomAssets.FEATS, f), TCOE);
-    SOURCES.put(key(CustomAssets.CLASSES, "Artificer"), TCOE);
     SOURCES.put(key(CustomAssets.SPECIES, "Tabaxi"), MOTM);
     SOURCES.put(key(CustomAssets.SPECIES, "Changeling"), MOTM);
     SOURCES.put(key(CustomAssets.SPECIES, "Warforged"), EBERRON);
@@ -57,6 +56,15 @@ static String sourceOf(String cat, String name) {
 }
 
 static List<String> defaultBuiltinTags(String cat, String name) {
+    // official classes, subclasses and lists carry their tags in classes.json
+    Map<String, Object> data = null;
+    if (CustomAssets.CLASSES.equals(cat)) data = ClassData.official(name);
+    else if (CustomAssets.LISTS.equals(cat)) data = ClassData.officialList(name);
+    else if (CustomAssets.SUBCLASSES.equals(cat)) {
+        Object[] sp = ClassData.officialSubclass(name);
+        if (sp != null) data = ClassData.castMap(sp[1]).get("tags") instanceof List ? ClassData.castMap(sp[1]) : ClassData.official(String.valueOf(sp[0]));
+    }
+    if (data != null && data.get("tags") instanceof List && !CustomAssets.list(data, "tags").isEmpty()) return dedupe(CustomAssets.list(data, "tags"));
     return new ArrayList<>(Arrays.asList(OFFICIAL, sourceOf(cat, name)));
 }
 

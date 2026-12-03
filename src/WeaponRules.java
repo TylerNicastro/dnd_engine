@@ -12,8 +12,6 @@ import java.util.List;
 // Characters without "hands" get a default grip from their equipment (see hands()).
 class WeaponRules {
 
-static final String[] MASTERY_CLASSES = {"Barbarian", "Fighter", "Paladin", "Ranger", "Rogue"};
-
 static final Map<String, String> MASTERY_INFO = new LinkedHashMap<>();
 static {
     MASTERY_INFO.put("Cleave", "If you hit a creature with a melee attack roll using this weapon, you can make a melee attack roll with the weapon against a second creature within 5 feet of the first that is also within your reach. On a hit, the second creature takes the weapon's damage, but don't add your ability modifier to that damage unless that modifier is negative. You can make this extra attack only once per turn.");
@@ -64,39 +62,23 @@ static boolean hasStyle(Map<?, ?> rec, String style) {
     return featCount(rec, style) > 0;
 }
 
+// Proficient with a weapon: a feature's weapon training (Protector, Warden...) or any of the character's classes'
+// weapon proficiencies ("Simple", "Martial (Finesse or Light)", weapon names...; see ClassData.WEAPON_GROUPS)
 static boolean proficient(Map<?, ?> rec, WeaponEntry w) {
     if (w == null) return false;
-    // training from class features: Divine Order (Protector), Primal Order (Warden), homebrew "Always on" parts
     Set<String> training = ClassFeatures.weaponTraining(rec);
     if (training.contains("Martial") || (w.simple && training.contains("Simple"))) return true;
     for (String cls : CharacterStorage.recClassLevels(rec).keySet()) {
-        Map<String, Object> ca = CustomAssets.classAsset(cls);
-        if (ca != null) {
-            List<String> profs = CustomAssets.list(ca, "weaponProficiencies");
-            if (profs.contains("Martial") || (w.simple && profs.contains("Simple"))) return true;
-            continue;
-        }
-        switch (cls) {
-            case "Barbarian": case "Fighter": case "Paladin": case "Ranger": return true;
-            case "Monk": if (w.simple || w.light()) return true; break;
-            case "Rogue": if (w.simple || w.finesse() || w.light()) return true; break;
-            case "Custom": return true;
-            default: if (w.simple) return true; // Artificer, Bard, Cleric, Druid, Sorcerer, Warlock, Wizard
-        }
+        if ("Custom".equals(cls)) return true;
+        Map<String, Object> ca = ClassData.get(cls);
+        if (ca != null && ClassData.weaponCovered(CustomAssets.list(ca, "weaponProficiencies"), w)) return true;
     }
     return false;
 }
 
-// Weapon Mastery count for one class at a level (2024 class tables)
+// Weapon Mastery count for one class at a level: its base count, or more from a Weapon Mastery feature part
 static int masteryForClass(String cls, int level) {
-    // the class's Weapon Mastery feature (built-in or homebrew) says how many
-    if (CustomAssets.classAsset(cls) != null || !ClassFeatures.builtin(cls).isEmpty()) return ClassFeatures.masteryCount(cls, level);
-    switch (cls) {
-        case "Fighter": return level >= 16 ? 6 : level >= 10 ? 5 : level >= 4 ? 4 : 3;
-        case "Barbarian": return level >= 10 ? 4 : level >= 4 ? 3 : 2;
-        case "Paladin": case "Ranger": case "Rogue": return 2;
-        default: return 0;
-    }
+    return ClassFeatures.masteryCount(cls, level);
 }
 
 // Total weapons whose mastery the character can use: the best class count (multiclassing doesn't stack the
@@ -121,24 +103,15 @@ static List<String> masterySources(Map<?, ?> rec) {
 }
 
 static String masteryLimitText(String cls) {
-    switch (cls) {
-        case "Barbarian": return " (Simple or Martial Melee weapons)";
-        case "Rogue": return " (weapons with Finesse or Light)";
-        default: return " (Simple or Martial weapons)";
-    }
+    return ClassData.masteryFilterText(cls);
 }
 
-// Can this character pick `w` for Weapon Mastery? (the class limits, and proficiency)
+// Can this character pick `w` for Weapon Mastery? (a class with Weapon Mastery whose filter allows it, and proficiency)
 static boolean masteryAllowed(Map<?, ?> rec, WeaponEntry w) {
     if (w == null || "—".equals(w.mastery) || !proficient(rec, w)) return false;
     if (featCount(rec, "Weapon Master") > 0) return true;
     for (Map.Entry<String, Integer> en : CharacterStorage.recClassLevels(rec).entrySet()) {
-        if (masteryForClass(en.getKey(), en.getValue()) == 0) continue;
-        switch (en.getKey()) {
-            case "Barbarian": if (w.melee) return true; break;
-            case "Rogue": if (w.finesse() || w.light()) return true; break;
-            default: return true;
-        }
+        if (masteryForClass(en.getKey(), en.getValue()) > 0 && ClassData.masteryFits(en.getKey(), w)) return true;
     }
     return false;
 }
@@ -153,18 +126,9 @@ static boolean hasMastery(Map<?, ?> rec, WeaponEntry w) {
     return false;
 }
 
-// Attacks per Attack action from Extra Attack (2024: Fighter 5 / 11 / 20; Barbarian, Monk, Paladin, Ranger 5)
+// Attacks per Attack action from Extra Attack features (ClassFeatures "attacks" part: Fighter 2 / 3 / 4, others 2)
 static int attacksPerAction(Map<?, ?> rec) {
-    int best = 1;
-    for (Map.Entry<String, Integer> en : CharacterStorage.recClassLevels(rec).entrySet()) {
-        int lv = en.getValue();
-        switch (en.getKey()) {
-            case "Fighter": best = Math.max(best, lv >= 20 ? 4 : lv >= 11 ? 3 : lv >= 5 ? 2 : 1); break;
-            case "Barbarian": case "Monk": case "Paladin": case "Ranger": if (lv >= 5) best = Math.max(best, 2); break;
-            default:
-        }
-    }
-    return best;
+    return ClassFeatures.attacks(rec);
 }
 
 // ===============================================================
@@ -522,7 +486,7 @@ static List<Attack> npcAttacks(Map<String, Object> npc) {
         WeaponEntry w = WeaponData.find(name);
         if (a == null && w != null) {
             // "Longsword" with no numbers: build it from the NPC's ability scores and CR proficiency
-            a = weaponAttack(Collections.singletonMap("classLevels", Collections.singletonMap("Fighter", 1)), stats, pb, w, false, false, false);
+            a = weaponAttack(Collections.singletonMap("classLevels", Collections.singletonMap("Custom", 1)), stats, pb, w, false, false, false); // "Custom" = proficient with every weapon
             a.name = name;
             a.source = "Stat block (" + w.name + ", CR proficiency " + signed(pb) + ")";
         }

@@ -5,23 +5,10 @@ import java.util.function.Supplier;
 // Static D&D rules data: classes, backgrounds, species, skills, equipment tables.
 class GameData {
 
-// Class metadata: name -> {hit dice, description}
+// Class metadata: name -> {hit die, description}. Filled from the class data (ClassData.apply: classes.json +
+// homebrew); only the wizard's manual "Custom" entry is fixed. Classes are inserted before it.
 static final Map<String, String[]> CLASS_INFO = new LinkedHashMap<>();
 static {
-    CLASS_INFO.put("Artificer", new String[]{"d8", "Masters of magical invention who imbue objects with arcane power to create tools, weapons, and constructs."});
-    CLASS_INFO.put("Barbarian", new String[]{"d12", "Fierce warriors who channel primal rage to fuel incredible feats of strength and resilience in battle."});
-    CLASS_INFO.put("Bard", new String[]{"d8", "Versatile performers who weave magic through music and words to inspire allies and confound foes."});
-    CLASS_INFO.put("Cleric", new String[]{"d8", "Divine agents who channel the power of a deity to heal, protect, and smite in the name of their faith."});
-    CLASS_INFO.put("Druid", new String[]{"d8", "Guardians of the natural world who draw on primal magic and can shape-shift into beasts."});
-    CLASS_INFO.put("Fighter", new String[]{"d10", "Disciplined combatants trained in a wide range of weapons and tactics, excelling in nearly any battle."});
-    CLASS_INFO.put("Monk", new String[]{"d8", "Martial artists who harness inner energy to strike with supernatural speed and precision."});
-    CLASS_INFO.put("Paladin", new String[]{"d10", "Holy warriors bound by a sacred oath, combining martial prowess with divine magic."});
-    CLASS_INFO.put("Ranger", new String[]{"d10", "Skilled hunters and trackers at home in the wilderness, blending martial skill with nature magic."});
-    CLASS_INFO.put("Rogue", new String[]{"d8", "Cunning and stealthy adventurers who rely on skill, subtlety, and precision strikes."});
-    CLASS_INFO.put("Sorcerer", new String[]{"d6", "Spellcasters who wield innate magic born from a mysterious bloodline or event."});
-    CLASS_INFO.put("Warlock", new String[]{"d8", "Spellcasters who draw power from a pact made with a mysterious otherworldly patron."});
-    CLASS_INFO.put("Wizard", new String[]{"d6", "Scholarly spellcasters who master arcane magic through rigorous study of ancient tomes."});
-    // Homebrew classes from the Asset Library are inserted here by CustomAssets.applyToRuntime()
     CLASS_INFO.put("Custom", new String[]{"N/A", "Enter all stats and abilities manually, level-by-level."});
 }
 
@@ -47,19 +34,8 @@ static {
 // Point buy cost table, index = score - 8, for scores 8..15
 static final int[] POINT_BUY_COST = {0, 1, 2, 3, 4, 5, 7, 9};
 
-// Level-1 spell slots by class (simplified for this app's level-1 character creation)
+// Level-1 spell slots by class (filled by ClassData.apply from each class's Magic settings)
 static final Map<String, Integer> SPELL_SLOTS_LEVEL1 = new LinkedHashMap<>();
-static {
-    SPELL_SLOTS_LEVEL1.put("Artificer", 2);
-    SPELL_SLOTS_LEVEL1.put("Bard", 2);
-    SPELL_SLOTS_LEVEL1.put("Cleric", 2);
-    SPELL_SLOTS_LEVEL1.put("Druid", 2);
-    SPELL_SLOTS_LEVEL1.put("Paladin", 2);
-    SPELL_SLOTS_LEVEL1.put("Ranger", 2);
-    SPELL_SLOTS_LEVEL1.put("Sorcerer", 2);
-    SPELL_SLOTS_LEVEL1.put("Warlock", 1);
-    SPELL_SLOTS_LEVEL1.put("Wizard", 2);
-}
 
 // ---------------------------------------------------------------
 // Starting equipment data
@@ -147,77 +123,6 @@ static {
 
     BACKGROUND_EQUIPMENT.put("Wayfarer", new EquipmentPackage(16, new String[]{
             "Dagger (2)", "Thieves' tools", "Bedroll", "Gaming set", "Pouch", "Traveler's clothes"
-    }));
-}
-
-static final Map<String, Integer> CLASS_PACKAGE_B_GOLD = new LinkedHashMap<>();
-static final Map<String, EquipmentPackage> CLASS_EQUIPMENT = new LinkedHashMap<>();
-static
-{
-    CLASS_PACKAGE_B_GOLD.put("Artificer", 130);
-    CLASS_EQUIPMENT.put("Artificer", new EquipmentPackage(6, new String[]{
-            "Scale mail armor", "Mace", "Handaxe", "Light Crossbow", "Bolt (20)", "Crossbow bolt case",
-            "Thieves' tools", "Backpack", "Bedroll", "Mess kit", "Tinderbox", "Torch (10)", "Rations (10)", "Hempen rope (50)", "Waterskin"
-    }));
-
-    CLASS_PACKAGE_B_GOLD.put("Barbarian", 75);
-    CLASS_EQUIPMENT.put("Barbarian", new EquipmentPackage(15, new String[]{
-            "Greataxe", "Handaxe (4)", "Backpack", "Bedroll", "Mess kit", "Tinderbox", "Torch (10)", "Rations (10)", "Hempen rope (50)", "Waterskin"
-    }));
-
-    CLASS_PACKAGE_B_GOLD.put("Bard", 110);
-    CLASS_EQUIPMENT.put("Bard", new EquipmentPackage(10, new String[]{
-            "Leather armor", "Dagger", "Flute", "Shortsword", "Backpack", "Bedroll", "Costume (2)", "Rations (5)", "Waterskin"
-    }));
-
-    CLASS_PACKAGE_B_GOLD.put("Cleric", 140);
-    CLASS_EQUIPMENT.put("Cleric", new EquipmentPackage(5, new String[]{
-            "Chain shirt", "Shield", "Mace", "Holy symbol", "Backpack", "Blanket", "Candle (10)", "Tinderbox", "Alms box", "Censer", "Incense (2)", "Vestments", "Rations (2)", "Waterskin"
-    }));
-
-    CLASS_PACKAGE_B_GOLD.put("Druid", 50);
-    CLASS_EQUIPMENT.put("Druid", new EquipmentPackage(14, new String[]{
-            "Leather armor", "Shield", "Quarterstaff", "Druidic focus", "Backpack", "Bedroll", "Mess kit", "Tinderbox", "Torch (10)", "Rations (10)", "Hempen rope (50)", "Waterskin"
-    }));
-
-    CLASS_PACKAGE_B_GOLD.put("Fighter", 155);
-    CLASS_EQUIPMENT.put("Fighter", new EquipmentPackage(4, new String[]{
-            "Chain mail", "Greatsword", "Flail", "Javelin (8)", "Backpack", "Bedroll", "Mess kit", "Tinderbox", "Torch (10)", "Rations (10)", "Hempen rope (50)", "Waterskin"
-    }));
-
-    CLASS_PACKAGE_B_GOLD.put("Monk", 15);
-    CLASS_EQUIPMENT.put("Monk", new EquipmentPackage(11, new String[]{
-            "Quarterstaff", "Dagger (5)", "Backpack", "Bedroll", "Mess kit", "Tinderbox", "Torch (10)", "Rations (10)", "Hempen rope (50)", "Waterskin"
-    }));
-
-    CLASS_PACKAGE_B_GOLD.put("Paladin", 150);
-    CLASS_EQUIPMENT.put("Paladin", new EquipmentPackage(9, new String[]{
-            "Chain mail", "Shield", "Longsword", "Javelin (6)", "Holy symbol", "Backpack", "Blanket", "Candle (10)", "Tinderbox", "Alms box", "Censer", "Incense (2)", "Vestments", "Rations (2)", "Waterskin"
-    }));
-
-    CLASS_PACKAGE_B_GOLD.put("Ranger", 150);
-    CLASS_EQUIPMENT.put("Ranger", new EquipmentPackage(6, new String[]{
-            "Studded leather armor", "Longbow", "Arrow (20)", "Quiver", "Shortsword (2)", "Backpack", "Bedroll", "Mess kit", "Tinderbox", "Torch (10)", "Rations (10)", "Hempen rope (50)", "Waterskin"
-    }));
-
-    CLASS_PACKAGE_B_GOLD.put("Rogue", 110);
-    CLASS_EQUIPMENT.put("Rogue", new EquipmentPackage(11, new String[]{
-            "Leather armor", "Shortbow", "Arrow (20)", "Quiver", "Rapier", "Dagger (2)", "Thieves' tools", "Backpack", "Crowbar", "Hammer", "Piton (10)", "Torch (10)", "Tinderbox", "Rations (5)", "Waterskin", "Hempen rope (50)"
-    }));
-
-    CLASS_PACKAGE_B_GOLD.put("Sorcerer", 50);
-    CLASS_EQUIPMENT.put("Sorcerer", new EquipmentPackage(23, new String[]{
-            "Dagger (2)", "Arcane focus", "Backpack", "Bedroll", "Mess kit", "Tinderbox", "Torch (10)", "Rations (10)", "Hempen rope (50)", "Waterskin"
-    }));
-
-    CLASS_PACKAGE_B_GOLD.put("Warlock", 100);
-    CLASS_EQUIPMENT.put("Warlock", new EquipmentPackage(13, new String[]{
-            "Studded leather armor", "Quarterstaff", "Dagger (2)", "Arcane focus", "Backpack", "Book", "Ink (1)", "Ink pen", "Parchment (10)", "Little bag of sand", "Small knife"
-    }));
-
-    CLASS_PACKAGE_B_GOLD.put("Wizard", 75);
-    CLASS_EQUIPMENT.put("Wizard", new EquipmentPackage(6, new String[]{
-            "Quarterstaff", "Dagger (2)", "Arcane focus", "Backpack", "Book", "Ink (1)", "Ink pen", "Parchment (10)", "Little bag of sand", "Small knife"
     }));
 }
 
@@ -423,13 +328,6 @@ static {
     LANGUAGE_INFO.put("Thieves' Cant", "A secret mix of dialect, jargon and code that lets rogues hide messages in normal-seeming conversation.");
     LANGUAGE_INFO.put("Druidic", "The secret language of druids. You can leave hidden messages in it that only other druids notice.");
 }
-// Languages a class grants automatically at level 1
-static final Map<String, String> CLASS_LANGUAGES = new LinkedHashMap<>();
-static {
-    CLASS_LANGUAGES.put("Rogue", "Thieves' Cant");
-    CLASS_LANGUAGES.put("Druid", "Druidic");
-}
-
 // Condition rules summaries (2024 rules, condensed)
 static final Map<String, String> CONDITION_INFO = new LinkedHashMap<>();
 static {
@@ -451,23 +349,8 @@ static {
     CONDITION_INFO.put("Stunned", "Incapacitated, automatically fail STR and DEX saves. Attacks against you have Advantage.");
 }
 
-// Saving throw proficiencies granted by each class
+// Saving throw proficiencies granted by each class (filled by ClassData.apply)
 static final Map<String, String[]> CLASS_SAVING_THROWS = new LinkedHashMap<>();
-static {
-    CLASS_SAVING_THROWS.put("Artificer", new String[]{"CON", "INT"});
-    CLASS_SAVING_THROWS.put("Barbarian", new String[]{"STR", "CON"});
-    CLASS_SAVING_THROWS.put("Bard", new String[]{"DEX", "CHA"});
-    CLASS_SAVING_THROWS.put("Cleric", new String[]{"WIS", "CHA"});
-    CLASS_SAVING_THROWS.put("Druid", new String[]{"INT", "WIS"});
-    CLASS_SAVING_THROWS.put("Fighter", new String[]{"STR", "CON"});
-    CLASS_SAVING_THROWS.put("Monk", new String[]{"STR", "DEX"});
-    CLASS_SAVING_THROWS.put("Paladin", new String[]{"WIS", "CHA"});
-    CLASS_SAVING_THROWS.put("Ranger", new String[]{"STR", "DEX"});
-    CLASS_SAVING_THROWS.put("Rogue", new String[]{"DEX", "INT"});
-    CLASS_SAVING_THROWS.put("Sorcerer", new String[]{"CON", "CHA"});
-    CLASS_SAVING_THROWS.put("Warlock", new String[]{"WIS", "CHA"});
-    CLASS_SAVING_THROWS.put("Wizard", new String[]{"INT", "WIS"});
-}
 
 static int proficiencyBonus(int level) {
     return 2 + (int) Math.floor((level - 1) / 4.0);
@@ -494,6 +377,148 @@ static {
     ARMOR_AC.put("Scale mail armor", new ArmorInfo(14, 2, false));
     ARMOR_AC.put("Chain mail", new ArmorInfo(16, 0, false));
     ARMOR_AC.put("Shield", new ArmorInfo(2, 0, true)); // for shields, baseAC is the AC bonus
+    ARMOR_AC.put("Padded armor", new ArmorInfo(11, Integer.MAX_VALUE, false));
+    ARMOR_AC.put("Hide armor", new ArmorInfo(12, 2, false));
+    ARMOR_AC.put("Breastplate", new ArmorInfo(14, 2, false));
+    ARMOR_AC.put("Half plate armor", new ArmorInfo(15, 2, false));
+    ARMOR_AC.put("Ring mail", new ArmorInfo(14, 0, false));
+    ARMOR_AC.put("Splint armor", new ArmorInfo(17, 0, false));
+    ARMOR_AC.put("Plate armor", new ArmorInfo(18, 0, false));
+}
+
+// ---------------------------------------------------------------
+// Equipment prices (2024 PHB, in GP) and categories, for the class editor's starting packages and their worth.
+// Weapons are priced from weapons.json and homebrew items from their Value field (costGp).
+// ---------------------------------------------------------------
+static final String G_GEAR = "Adventuring Gear", G_PACK = "Equipment Pack", G_ARTISAN = "Artisan's Tools", G_INSTRUMENT = "Musical Instrument",
+        G_GAMING = "Gaming Set", G_KIT = "Other Tools", G_FOCUS = "Spellcasting Focus", G_AMMO = "Ammunition", G_ARMOR = "Armor",
+        G_CLOTHES = "Clothing";
+static final Map<String, Object[]> GEAR = new LinkedHashMap<>(); // name -> {category, cost GP}
+private static void gear(String cat, Object... nameCost) {
+    for (int i = 0; i + 1 < nameCost.length; i += 2) GEAR.put((String) nameCost[i], new Object[]{cat, ((Number) nameCost[i + 1]).doubleValue()});
+}
+static {
+    gear(G_PACK, "Burglar's Pack", 16, "Diplomat's Pack", 39, "Dungeoneer's Pack", 12, "Entertainer's Pack", 40, "Explorer's Pack", 10,
+            "Priest's Pack", 33, "Scholar's Pack", 40);
+    gear(G_ARMOR, "Padded armor", 5, "Leather armor", 10, "Studded leather armor", 45, "Hide armor", 10, "Chain shirt", 50,
+            "Scale mail armor", 50, "Breastplate", 400, "Half plate armor", 750, "Ring mail", 30, "Chain mail", 75, "Splint armor", 200,
+            "Plate armor", 1500, "Shield", 10);
+    gear(G_ARTISAN, "Alchemist's Supplies", 50, "Brewer's Supplies", 20, "Calligrapher's Supplies", 10, "Carpenter's Tools", 8,
+            "Cartographer's Tools", 15, "Cobbler's Tools", 5, "Cook's Utensils", 1, "Glassblower's Tools", 30, "Jeweler's Tools", 25,
+            "Leatherworker's Tools", 5, "Mason's Tools", 10, "Painter's Supplies", 10, "Potter's Tools", 10, "Smith's Tools", 20,
+            "Tinker's Tools", 50, "Weaver's Tools", 1, "Woodcarver's Tools", 1);
+    gear(G_INSTRUMENT, "Bagpipes", 30, "Drum", 6, "Dulcimer", 25, "Flute", 2, "Horn", 3, "Lute", 35, "Lyre", 30, "Pan Flute", 12,
+            "Shawm", 2, "Viol", 30);
+    gear(G_GAMING, "Dice Set", 0.1, "Dragonchess Set", 1, "Playing Card Set", 0.5, "Three-Dragon Ante Set", 1);
+    gear(G_KIT, "Disguise Kit", 25, "Forgery Kit", 15, "Herbalism Kit", 5, "Navigator's Tools", 25, "Poisoner's Kit", 50, "Thieves' Tools", 25);
+    gear(G_FOCUS, "Arcane Focus", 10, "Crystal", 10, "Orb", 20, "Rod", 10, "Wand", 10, "Druidic Focus", 1, "Sprig of Mistletoe", 1,
+            "Yew Wand", 10, "Wooden Staff", 5, "Holy Symbol", 5, "Amulet", 5, "Emblem", 5, "Reliquary", 5, "Spellbook", 50, "Component Pouch", 25);
+    gear(G_AMMO, "Arrow", 0.05, "Bolt", 0.05, "Firearm Bullet", 0.3, "Needle", 0.02, "Sling Bullet", 0.002);
+    gear(G_CLOTHES, "Common clothes", 0.5, "Fine clothes", 15, "Traveler's clothes", 2, "Costume", 5, "Robe", 1, "Vestments", 1);
+    gear(G_GEAR, "Abacus", 2, "Acid", 25, "Alchemist's Fire", 50, "Alms box", 0.5, "Antitoxin", 50, "Backpack", 2, "Ball Bearings", 1,
+            "Barrel", 2, "Basket", 0.4, "Bedroll", 1, "Bell", 1, "Blanket", 0.5, "Block and Tackle", 1, "Book", 25, "Bottle", 2,
+            "Bucket", 0.05, "Bullseye Lantern", 10, "Caltrops", 1, "Candle", 0.01, "Censer", 1, "Chain", 5, "Chest", 5, "Climber's Kit", 25,
+            "Crossbow bolt case", 1, "Crowbar", 2, "Flask", 0.02, "Grappling Hook", 2, "Hammer", 1, "Healer's Kit", 5, "Holy Water", 25,
+            "Hooded Lantern", 5, "Hunting Trap", 5, "Incense", 0.01, "Ink", 10, "Ink pen", 0.02, "Iron pot", 2, "Jug", 0.02, "Ladder", 0.1,
+            "Lamp", 0.5, "Little bag of sand", 0.01, "Lock", 10, "Magnifying Glass", 100, "Manacles", 2, "Map", 1, "Map or Scroll Case", 1,
+            "Merchant's scale", 5, "Mess kit", 0.2, "Mirror", 5, "Net", 1, "Oil", 0.1, "Paper", 0.2, "Parchment", 0.1, "Perfume", 5,
+            "Piton", 0.05, "Pole", 0.05, "Potion of Healing", 50, "Pouch", 0.5, "Quiver", 1, "Rations", 0.5, "Rope", 1, "Hempen rope", 0.02,
+            "Sack", 0.01, "Shovel", 2, "Signal Whistle", 0.05, "Small knife", 0.1, "Spikes", 1, "Spyglass", 1000, "String", 0.1, "Tent", 2,
+            "Tinderbox", 0.5, "Torch", 0.01, "Vial", 1, "Waterskin", 0.2, "Forged letter", 0.5, "Gaming set", 0.5);
+}
+
+// What each equipment pack holds (the wizard gives the contents, so the sheet lists real items)
+static final Map<String, String[]> PACKS = new LinkedHashMap<>();
+static {
+    PACKS.put("Burglar's Pack", new String[]{"Backpack", "Ball Bearings", "Bell", "Candle (10)", "Crowbar", "Hooded Lantern", "Oil (7)", "Rations (5)", "Rope", "Tinderbox", "Waterskin"});
+    PACKS.put("Diplomat's Pack", new String[]{"Chest", "Fine clothes", "Ink", "Ink pen", "Lamp", "Map or Scroll Case (2)", "Oil (4)", "Paper (5)", "Parchment (5)", "Perfume", "Tinderbox"});
+    PACKS.put("Dungeoneer's Pack", new String[]{"Backpack", "Caltrops", "Crowbar", "Oil (2)", "Rations (10)", "Rope", "Tinderbox", "Torch (10)", "Waterskin"});
+    PACKS.put("Entertainer's Pack", new String[]{"Backpack", "Bedroll", "Bell", "Bullseye Lantern", "Costume (3)", "Mirror", "Oil (8)", "Rations (9)", "Tinderbox", "Waterskin"});
+    PACKS.put("Explorer's Pack", new String[]{"Backpack", "Bedroll", "Oil (2)", "Rations (10)", "Rope", "Tinderbox", "Torch (10)", "Waterskin"});
+    PACKS.put("Priest's Pack", new String[]{"Backpack", "Blanket", "Holy Water", "Lamp", "Rations (7)", "Robe", "Tinderbox"});
+    PACKS.put("Scholar's Pack", new String[]{"Backpack", "Book", "Ink", "Ink pen", "Lamp", "Oil (10)", "Parchment (10)", "Tinderbox"});
+}
+
+static List<String> packContents(String name) {
+    for (Map.Entry<String, String[]> en : PACKS.entrySet()) if (en.getKey().equalsIgnoreCase(name)) return Arrays.asList(en.getValue());
+    return null;
+}
+
+static Object[] gearEntry(String name) {
+    for (Map.Entry<String, Object[]> en : GEAR.entrySet()) if (en.getKey().equalsIgnoreCase(name)) return en.getValue();
+    if (name.endsWith("s")) return gearEntry(name.substring(0, name.length() - 1));
+    return null;
+}
+
+// Price of one item in GP: gear table, weapons.json, then a homebrew item / weapon / armor's Value ("50 gp"); -1 = unknown
+static double costGp(String name) {
+    Object[] g = gearEntry(name);
+    if (g != null) return (Double) g[1];
+    WeaponEntry w = WeaponData.find(name);
+    if (w != null && w.costCp >= 0) return w.costCp / 100.0;
+    for (String cat : new String[]{CustomAssets.ITEMS, CustomAssets.WEAPONS, CustomAssets.ARMOR}) {
+        Map<String, Object> a = CustomAssets.findByName(cat, name);
+        if (a != null) return parseGp(CustomAssets.str(a, "value"));
+    }
+    return -1;
+}
+
+// "50 gp" / "5 SP" / "2 cp" -> GP; -1 if it has no number
+static double parseGp(String value) {
+    java.util.regex.Matcher m = java.util.regex.Pattern.compile("([0-9]+(?:\\.[0-9]+)?)\\s*(pp|gp|ep|sp|cp)?", java.util.regex.Pattern.CASE_INSENSITIVE)
+            .matcher(value == null ? "" : value);
+    if (!m.find()) return -1;
+    double v = Double.parseDouble(m.group(1));
+    String unit = m.group(2) == null ? "gp" : m.group(2).toLowerCase();
+    switch (unit) {
+        case "pp": return v * 10;
+        case "ep": return v / 2;
+        case "sp": return v / 10;
+        case "cp": return v / 100;
+        default: return v;
+    }
+}
+
+static String gearCategory(String name) {
+    Object[] g = gearEntry(name);
+    return g == null ? "" : (String) g[0];
+}
+
+// Every tool a proficiency can name (artisan's tools, instruments, gaming sets, kits)
+static List<String> allTools() {
+    List<String> out = new ArrayList<>();
+    for (Map.Entry<String, Object[]> en : GEAR.entrySet()) {
+        String c = (String) en.getValue()[0];
+        if (G_ARTISAN.equals(c) || G_INSTRUMENT.equals(c) || G_GAMING.equals(c) || G_KIT.equals(c)) out.add(en.getKey());
+    }
+    return out;
+}
+
+// The tools a class's tool choice offers (ClassData.TOOL_GROUPS)
+static List<String> toolGroup(String group) {
+    List<String> out = new ArrayList<>();
+    for (Map.Entry<String, Object[]> en : GEAR.entrySet()) {
+        String c = (String) en.getValue()[0];
+        boolean ok;
+        switch (group) {
+            case "Artisan's Tools": ok = G_ARTISAN.equals(c); break;
+            case "Musical Instruments": ok = G_INSTRUMENT.equals(c); break;
+            case "Artisan's Tools or Musical Instrument": ok = G_ARTISAN.equals(c) || G_INSTRUMENT.equals(c); break;
+            case "Gaming Sets": ok = G_GAMING.equals(c); break;
+            default: ok = G_ARTISAN.equals(c) || G_INSTRUMENT.equals(c) || G_GAMING.equals(c) || G_KIT.equals(c);
+        }
+        if (ok) out.add(en.getKey());
+    }
+    return out;
+}
+
+static String toolInfo(String tool) {
+    String c = gearCategory(tool);
+    if (G_ARTISAN.equals(c)) return "Artisan's tools: used to craft items and for checks related to the trade.";
+    if (G_INSTRUMENT.equals(c)) return "A musical instrument: play music, perform, and (for some classes) use it as a spellcasting focus.";
+    if (G_GAMING.equals(c)) return "A gaming set: play games of chance or skill, and read people's tells while you do.";
+    if (G_KIT.equals(c)) return "A specialist kit used for a particular kind of task.";
+    return "";
 }
 
 static int shieldBonus(ArmorInfo info) {
@@ -545,71 +570,8 @@ static {
     BACKGROUND_SKILL_PROFICIENCIES.put("Wayfarer", new String[]{"Insight", "Stealth"});
 }
 
-// Per-class decisions
+// Per-class level-1 decisions for the creation wizard (built by ClassData.applyDecisions)
 static final Map<String, List<DecisionItem>> CLASS_DECISIONS = new LinkedHashMap<>();
-static {
-    CLASS_DECISIONS.put("Artificer", decisions(
-            skills("Which skills? (2)", 2, "Arcana", "History", "Investigation", "Medicine", "Nature", "Perception", "Sleight of Hand"),
-            cantrips("Cantrips? (2)", 2),
-            spellsLevel1("Prepared spells? (2)", 2)
-    ));
-    CLASS_DECISIONS.put("Barbarian", decisions(
-            skills("Which skills? (2)", 2, "Animal Handling", "Athletics", "Intimidation", "Nature", "Perception", "Survival")
-    ));
-    CLASS_DECISIONS.put("Bard", decisions(
-            skills("Which skills? (3)", 3, ALL_SKILLS),
-            text("Musical instruments? (3)", 3, "Enter an instrument"),
-            cantrips("Cantrips? (2)", 2),
-            spellsLevel1("Spells? (4)", 4)
-    ));
-    CLASS_DECISIONS.put("Cleric", decisions(
-            skills("Which skills? (2)", 2, "History", "Insight", "Medicine", "Persuasion", "Religion"),
-            choice("Divine Order?", 1, "Protector", "Thaumaturge"),
-            cantrips("Cantrips? (3)", 3),
-            spellsLevel1("Prepared spells? (4)", 4)
-    ));
-    CLASS_DECISIONS.put("Druid", decisions(
-            skills("Which skills? (2)", 2, "Animal Handling", "Arcana", "Insight", "Medicine", "Nature", "Perception", "Religion", "Survival"),
-            choice("Primal Order?", 1, "Magician", "Warden"),
-            cantrips("Cantrips? (2)", 2),
-            spellsLevel1("Prepared spells? (4)", 4)
-    ));
-    CLASS_DECISIONS.put("Fighter", decisions(
-            skills("Which skills? (2)", 2, "Acrobatics", "Animal Handling", "Athletics", "History", "Insight", "Intimidation", "Perception", "Survival"),
-            choice("Fighting Style?", 1, "Archery", "Blind Fighting", "Defense", "Dueling", "Great Weapon Fighting", "Interception", "Protection", "Thrown Weapon Fighting", "Two-Weapon Fighting", "Unarmed Fighting")
-    ));
-    CLASS_DECISIONS.put("Monk", decisions(
-            skills("Skills? (2)", 2, "Acrobatics", "Athletics", "History", "Insight", "Religion", "Stealth")
-    ));
-    CLASS_DECISIONS.put("Paladin", decisions(
-            skills("Skills? (2)", 2, "Athletics", "Insight", "Intimidation", "Medicine", "Persuasion", "Religion"),
-            spellsLevel1("Prepared spells? (2)", 2)
-    ));
-    CLASS_DECISIONS.put("Ranger", decisions(
-            skills("Skills? (3)", 3, "Animal Handling", "Athletics", "Insight", "Investigation", "Nature", "Perception", "Stealth", "Survival"),
-            spellsLevel1("Prepared spells? (2)", 2)
-    ));
-    CLASS_DECISIONS.put("Rogue", decisions(
-            skills("Skills? (4)", 4, "Acrobatics", "Athletics", "Deception", "Insight", "Investigation", "Perception", "Performance", "Persuasion", "Sleight of Hand", "Stealth")
-    ));
-    CLASS_DECISIONS.put("Sorcerer", decisions(
-            skills("Skills? (2)", 2, "Arcana", "Deception", "Insight", "Intimidation", "Perception", "Religion"),
-            cantrips("Cantrips? (4)", 4),
-            spellsLevel1("Spells prepared? (2)", 2)
-    ));
-    CLASS_DECISIONS.put("Warlock", decisions(
-            skills("Skills? (2)", 2, "Arcana", "Deception", "History", "Intimidation", "Investigation", "Nature", "Religion"),
-            cantrips("Cantrips? (2)", 2),
-            spellsLevel1("Spells prepared? (2)", 2),
-            choice("Eldritch Invocation?", 1, "Armor of Shadows", "Eldritch Mind", "Pact of the Blade", "Pact of the Chain", "Pact of the Tome")
-    ));
-    CLASS_DECISIONS.put("Wizard", decisions(
-            skills("Skills? (2)", 2, "Arcana", "History", "Insight", "Investigation", "Medicine", "Religion"),
-            cantrips("Cantrips? (3)", 3),
-            spellsLevel1("Spells known? (6)", 6),
-            spellsLevel1("Prepared spells? (4)", 4)
-    ));
-}
 
 static DecisionItem skills(String label, int count, String... options) {
     return new DecisionItem(label, "SKILLS", count, options, null);

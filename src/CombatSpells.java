@@ -795,7 +795,7 @@ static List<Known> castable(Map<?, ?> rec, boolean pc) {
     Map<String, Known> byName = new LinkedHashMap<>();
     for (Map.Entry<String, Map<String, List<String>>> en : CharacterStorage.recClassSpells(rec).entrySet()) {
         String cls = en.getKey();
-        String ab = SpellData.CASTING_ABILITY.getOrDefault(cls, "INT");
+        String ab = ClassData.castingAbility(rec, cls); // the class's (or its subclass's) spellcasting ability
         for (String key : new String[]{"cantrips", "prepared", "arcanum"}) {
             for (String n : en.getValue().get(key)) {
                 Spell sp = SpellData.lookup(n);
@@ -803,7 +803,7 @@ static List<Known> castable(Map<?, ?> rec, boolean pc) {
                 Known k = new Known();
                 k.name = n;
                 k.spell = sp;
-                k.source = cls + ("arcanum".equals(key) ? " (Mystic Arcanum)" : "");
+                k.source = cls + ("arcanum".equals(key) ? " (once per Long Rest)" : "");
                 k.ability = ab;
                 k.atWill = sp.level == 0;
                 if ("arcanum".equals(key)) {
@@ -814,6 +814,7 @@ static List<Known> castable(Map<?, ?> rec, boolean pc) {
             }
         }
     }
+    LinkedHashMap<String, ClassData.Grant> grants = ClassData.classGrants(rec);
     for (Map.Entry<String, String> en : SpellData.alwaysPrepared(rec).entrySet()) {
         Spell sp = SpellData.lookup(en.getKey());
         if (sp == null) continue;
@@ -828,16 +829,14 @@ static List<Known> castable(Map<?, ?> rec, boolean pc) {
             k.atWill = sp.level == 0;
             byName.put(k.name, k);
         }
-        if (sp.level == 0) continue;
-        if (src.startsWith("Ranger")) {
-            k.ability = "WIS";
-            k.freeKey = "Favored Enemy";
-        } else if (src.startsWith("Paladin")) {
-            k.ability = "CHA";
-            k.freeKey = "Paladin's Smite";
-        } else {
-            k.freeKey = k.name; // species / feat spells: once per Long Rest without a slot
+        ClassData.Grant g = grants.get(en.getKey());
+        if (g != null) { // a class ability's always-prepared list: the class's ability, free casts only if the ability has them
+            k.ability = g.ability;
+            if (sp.level > 0 && !g.freeKey.isEmpty()) k.freeKey = g.freeKey;
+            continue;
         }
+        if (sp.level == 0) continue;
+        k.freeKey = k.name; // species / feat spells: once per Long Rest without a slot
     }
     out.addAll(byName.values());
     out.sort(Comparator.comparingInt((Known k) -> k.spell.level).thenComparing(k -> k.name));
@@ -918,13 +917,12 @@ static Map<String, Integer> freeCasts(Map<?, ?> rec, boolean pc) {
         for (Known k : npcCastable(rec)) if (!k.freeKey.isEmpty()) out.put(k.freeKey, k.freeKey.contains("3/day") ? 3 : k.freeKey.contains("2/day") ? 2 : 1);
         return out;
     }
-    Map<String, Integer> lv = CharacterStorage.recClassLevels(rec);
-    int ranger = lv.getOrDefault("Ranger", 0);
-    if (ranger >= 1) out.put("Favored Enemy", ranger >= 17 ? 6 : ranger >= 13 ? 5 : ranger >= 9 ? 4 : ranger >= 5 ? 3 : 2);
-    if (lv.getOrDefault("Paladin", 0) >= 2) out.put("Paladin's Smite", 1);
+    // class abilities with free casts per Long Rest (Favored Enemy, Paladin's Smite...): one pool per ability
+    LinkedHashMap<String, ClassData.Grant> grants = ClassData.classGrants(rec);
+    for (ClassData.Grant g : grants.values()) if (!g.freeKey.isEmpty()) out.put(g.freeKey, g.freeUses);
     for (Map.Entry<String, String> en : SpellData.alwaysPrepared(rec).entrySet()) {
         Spell sp = SpellData.lookup(en.getKey());
-        if (sp == null || sp.level == 0 || en.getValue().startsWith("Ranger") || en.getValue().startsWith("Paladin")) continue;
+        if (sp == null || sp.level == 0 || grants.containsKey(en.getKey())) continue;
         int uses = en.getValue().contains("Forest Gnome") ? GameData.proficiencyBonus(CharacterStorage.recLevel(rec)) : 1;
         out.put(en.getKey(), uses);
     }
@@ -977,8 +975,7 @@ static int saveBonus(Map<?, ?> source, boolean pc, String ability) {
     if (pc) {
         int mod = abilityMod(source, ability);
         Set<String> profs = new HashSet<>();
-        String[] cls = GameData.CLASS_SAVING_THROWS.get(CharacterStorage.recStr(source, "characterClass"));
-        if (cls != null) profs.addAll(Arrays.asList(cls));
+        profs.addAll(ClassData.saveProficiencies(source)); // the class's, plus features (Slippery Mind...)
         for (Map<String, Object> f : CharacterStorage.recFeats(source)) {
             if ("Resilient".equals(f.get("name"))) profs.addAll(CharacterStorage.featStatIncreases(f).keySet());
         }
@@ -1032,7 +1029,7 @@ static int[] remainingSlots(Map<?, ?> rec) {
 }
 
 static int pactLevel(Map<?, ?> rec) {
-    return rec == null ? 0 : SpellData.pactSlotLevel(CharacterStorage.recClassLevels(rec).getOrDefault("Warlock", 0));
+    return rec == null ? 0 : SpellData.pactSlotLevel(SpellData.pactLevel(ClassData.casterLevels(rec)));
 }
 
 static int[] maxSlots(Map<?, ?> rec, boolean pc) {

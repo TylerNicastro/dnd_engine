@@ -63,8 +63,9 @@ static int darkvision(String species, String lineage) {
     }
 }
 
+// The species' Darkvision, or a class feature's if it's longer (Gloom Stalker's Umbral Sight)
 static int darkvision(Map<?, ?> rec) {
-    return darkvision(CharacterStorage.recStr(rec, "species"), CharacterStorage.recStr(rec, "lineage"));
+    return Math.max(darkvision(CharacterStorage.recStr(rec, "species"), CharacterStorage.recStr(rec, "lineage")), ClassFeatures.darkvision(rec));
 }
 
 // Damage types the species resists (built-in species)
@@ -89,9 +90,10 @@ static List<String> resistances(String species, String lineage) {
 static Map<String, Integer> damageMods(Map<?, ?> rec) {
     String species = CharacterStorage.recStr(rec, "species"), lineage = CharacterStorage.recStr(rec, "lineage");
     Map<String, Object> hb = CustomAssets.speciesAsset(species);
-    if (hb != null) return DamageRules.fromTraits(hb);
     Map<String, Integer> out = new LinkedHashMap<>();
-    for (String t : resistances(species, lineage)) out.merge(t, DamageRules.RESIST, (a, b) -> a | b);
+    if (hb != null) out.putAll(DamageRules.fromTraits(hb));
+    else for (String t : resistances(species, lineage)) out.merge(t, DamageRules.RESIST, (a, b) -> a | b);
+    for (String t : ClassFeatures.damageResistances(rec)) out.merge(t, DamageRules.RESIST, (a, b) -> a | b); // class features (Draconic, Bear...)
     return out;
 }
 

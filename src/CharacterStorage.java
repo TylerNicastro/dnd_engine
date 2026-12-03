@@ -74,6 +74,7 @@ static Map<String, Object> buildCharacterRecord(CharacterDraft draft) {
     m.put("climbSpeed", hasSpecies ? GameData.computeClimbSpeed(draft.species) : null);
 
     m.put("spellSlots", GameData.SPELL_SLOTS_LEVEL1.get(draft.characterClass));
+    // starting equipment package picked in the wizard ("A", "B"...)
     m.put("cantripsKnown", new ArrayList<Object>(draft.cantripsKnown));
     m.put("spellsKnown", new ArrayList<Object>(draft.spellsKnown));
     m.put("gold", draft.gold);
@@ -117,6 +118,7 @@ static List<Object> loadWithIds() {
             changed = true;
         }
         if (migrateSpeciesRules(rec)) changed = true;
+        if (ClassFeatures.migrateUses(rec)) changed = true; // pools that became Class Resources
     }
     if (changed) saveAllCharacters(all);
     return all;
@@ -254,7 +256,7 @@ static void refreshDerived(Map<String, Object> rec) {
     Integer con = recStatsMap(rec).get("CON");
     if (con != null) {
         Integer hp = computeMaxHp(recStr(rec, "characterClass"), recHpRolls(rec), con);
-        rec.put("hp", hp == null ? null : hp + SpeciesTraits.hpBonus(rec)); // + species HP (Dwarven Toughness)
+        rec.put("hp", hp == null ? null : hp + SpeciesTraits.hpBonus(rec) + ClassFeatures.hpBonus(rec)); // + species (Dwarven Toughness) and class features (Draconic Resilience)
     }
 }
 
@@ -481,13 +483,8 @@ static LinkedHashMap<String, String> recLanguageSources(Map<?, ?> rec) {
     LinkedHashMap<String, String> out = new LinkedHashMap<>();
     out.put("Common", "Every character");
     for (String l : recList(rec, "languages")) out.putIfAbsent(l, "Chosen at character creation");
-    for (String cls : recClassLevels(rec).keySet()) {
-        String granted = GameData.CLASS_LANGUAGES.get(cls);
-        if (granted != null) out.putIfAbsent(granted, cls + " class feature");
-    }
-    String primary = recStr(rec, "characterClass");
-    String granted = GameData.CLASS_LANGUAGES.get(primary);
-    if (granted != null) out.putIfAbsent(granted, primary + " class feature");
+    // languages class features grant outright (Druidic, Thieves' Cant)
+    for (Map.Entry<String, String> en : ClassFeatures.languageSources(rec).entrySet()) out.putIfAbsent(en.getKey(), en.getValue());
     String species = recStr(rec, "species");
     Map<String, Object> homebrew = CustomAssets.speciesAsset(species);
     if (homebrew != null) {
@@ -506,15 +503,8 @@ static LinkedHashMap<String, String> recSkillSources(Map<?, ?> rec) {
         out.putIfAbsent(s, (background.isEmpty() ? "Background" : background + " background"));
     }
     String characterClass = recStr(rec, "characterClass");
-    List<DecisionItem> decisions = GameData.CLASS_DECISIONS.get(characterClass);
-    if (decisions != null) {
-        Map<String, List<String>> choices = recChoicesMap(rec);
-        for (DecisionItem item : decisions) {
-            if (!"SKILLS".equals(item.type)) continue;
-            List<String> chosen = choices.get(item.label);
-            if (chosen != null) for (String s : chosen) out.putIfAbsent(s, characterClass + " class skill choice");
-        }
-    }
+    for (String s : classSkillPicks(rec)) out.putIfAbsent(s, characterClass + " class skill choice");
+    for (Map.Entry<String, String> en : ClassFeatures.skillSources(rec).entrySet()) out.putIfAbsent(en.getKey(), en.getValue());
     // skill proficiencies picked through class features (homebrew "Skill proficiency" choices)
     for (Map.Entry<String, String> en : ClassFeatures.pickSources(rec, ClassFeatures.C_SKILL).entrySet()) out.putIfAbsent(en.getKey(), en.getValue());
     return out;
@@ -522,19 +512,22 @@ static LinkedHashMap<String, String> recSkillSources(Map<?, ?> rec) {
 
 static Set<String> recSkillProficiencies(Map<?, ?> rec) {
     Set<String> profs = new LinkedHashSet<>(recList(rec, "backgroundSkills"));
-    String characterClass = recStr(rec, "characterClass");
-    List<DecisionItem> decisions = GameData.CLASS_DECISIONS.get(characterClass);
-    if (decisions != null) {
-        Map<String, List<String>> choices = recChoicesMap(rec);
-        for (DecisionItem item : decisions) {
-            if ("SKILLS".equals(item.type)) {
-                List<String> chosen = choices.get(item.label);
-                if (chosen != null) profs.addAll(chosen);
-            }
-        }
-    }
+    profs.addAll(classSkillPicks(rec));
+    profs.addAll(ClassFeatures.skillSources(rec).keySet()); // skills features grant outright
     profs.addAll(ClassFeatures.picksOfKind(rec, ClassFeatures.C_SKILL)); // class feature skill picks
     return profs;
+}
+
+// The class skills picked in the creation wizard: any "Which skills? (N)" / "Skills? (N)" choice (labels from older
+// versions included), as long as the picks are skills
+static List<String> classSkillPicks(Map<?, ?> rec) {
+    List<String> out = new ArrayList<>();
+    for (Map.Entry<String, List<String>> en : recChoicesMap(rec).entrySet()) {
+        String label = en.getKey().toLowerCase();
+        if (!label.startsWith("which skills") && !label.startsWith("skills")) continue;
+        for (String s : en.getValue()) if (GameData.SKILL_INFO.containsKey(s) && !out.contains(s)) out.add(s);
+    }
+    return out;
 }
 
 static Map<String, Integer> recAsiIncreases(Map<?, ?> rec) {

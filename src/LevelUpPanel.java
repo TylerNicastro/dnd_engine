@@ -107,7 +107,8 @@ class LevelUpPanel {
         Map<String, String> info = new LinkedHashMap<>();
         for (String c : options) {
             String[] ci = GameData.CLASS_INFO.get(c);
-            info.put(c, "Hit Die: " + ci[0] + "\n\n" + ci[1]);
+            info.put(c, "Hit Die: " + (ci == null ? ClassData.hitDie(c) : ci[0]) + "\nMulticlass requirement: " + ClassData.multiclassText(c)
+                    + (ci == null ? "" : "\n\n" + ci[1]));
         }
 
         JPanel content = column();
@@ -156,7 +157,7 @@ class LevelUpPanel {
         newClassLevels.merge(cls, 1, Integer::sum);
 
         int die = GameData.hitDieMax(cls);
-        boolean epic = FeatData.grantsEpicBoon(newClassLevel);
+        boolean epic = FeatData.grantsEpicBoon(cls, newClassLevel); // the class's ASI / Feat abilities
         boolean feat = !epic && FeatData.grantsFeat(cls, newClassLevel);
         Map<String, Integer> baseStats = CharacterStorage.recStatsMap(rec);
         String primaryClass = CharacterStorage.recStr(rec, "characterClass");
@@ -193,77 +194,72 @@ class LevelUpPanel {
         if (epic) add(content, bullet("Epic Boon unlocked: choose one below (it can raise a score up to 30)."));
         else if (feat) add(content, bullet("Feat unlocked: choose one below."));
         else add(content, bullet("No feat at this level." + nextFeatText(cls, newClassLevel)));
-        int[] oldSlots = SpellData.spellSlots(classLevels), newSlots = SpellData.spellSlots(newClassLevels);
+        int[] oldSlots = SpellData.spellSlots(ClassData.casterLevels(rec, classLevels)), newSlots = SpellData.spellSlots(ClassData.casterLevels(rec, newClassLevels));
         if (!Arrays.equals(oldSlots, newSlots)) {
             add(content, bullet("Spell slots: " + SpellData.slotSummary(oldSlots) + "  →  " + SpellData.slotSummary(newSlots)));
         }
-        if ("Warlock".equals(cls)) {
-            int oc = SpellData.pactSlotCount(oldClassLevel), nc = SpellData.pactSlotCount(newClassLevel);
-            int ol = SpellData.pactSlotLevel(oldClassLevel), nl = SpellData.pactSlotLevel(newClassLevel);
+        int oldPact = SpellData.pactLevel(ClassData.casterLevels(rec, classLevels)), newPact = SpellData.pactLevel(ClassData.casterLevels(rec, newClassLevels));
+        if (oldPact != newPact) {
+            int oc = SpellData.pactSlotCount(oldPact), nc = SpellData.pactSlotCount(newPact);
+            int ol = SpellData.pactSlotLevel(oldPact), nl = SpellData.pactSlotLevel(newPact);
             if (oc != nc || ol != nl) {
                 add(content, bullet("Pact Magic: " + (oc == 0 ? "none" : oc + " × level " + ol) + "  →  " + nc + " × level " + nl + " (recharge on a Short Rest)"));
             }
         }
-        if (SpellData.isCaster(cls)) add(content, bullet("Spells: see the Spells section below."));
+        if (ClassData.isCaster(rec, cls)) add(content, bullet("Spells: see the Spells section below."));
 
-        // Class features gained at this level: homebrew (Asset Library) or built-in 2024 (ClassFeatures)
-        Map<String, Object> classAsset = CustomAssets.classAsset(cls);
-        if (classAsset != null) {
-            for (Map<String, Object> f : CustomAssets.featuresAt(classAsset, newClassLevel)) {
-                add(content, featureBullet(f, cls + " " + newClassLevel, infoTitle, infoText));
-            }
-        } else {
-            for (ClassFeatures.Feature f : ClassFeatures.builtin(cls)) {
-                if (f.level == newClassLevel) add(content, featureBullet(f.json, cls + " " + newClassLevel, infoTitle, infoText));
-            }
+        // Class abilities gained at this level (official classes.json or homebrew, same data)
+        for (ClassFeatures.Feature f : ClassFeatures.ofClass(cls)) {
+            if (f.level == newClassLevel) add(content, featureBullet(f, cls + " " + newClassLevel, infoTitle, infoText));
         }
         String currentSub = CustomAssets.recSubclasses(rec).get(cls);
         Map<String, Object> subAsset = currentSub == null ? null : CustomAssets.subclassAsset(cls, currentSub);
         if (subAsset != null) {
-            for (Map<String, Object> f : CustomAssets.featuresAt(subAsset, newClassLevel)) {
-                add(content, featureBullet(f, currentSub + " " + newClassLevel, infoTitle, infoText));
+            for (ClassFeatures.Feature f : ClassFeatures.fromAsset(subAsset)) {
+                if (f.level == newClassLevel) add(content, featureBullet(f, currentSub + " " + newClassLevel, infoTitle, infoText));
             }
         }
         add(content, gap(24));
 
-        // ---- Homebrew subclass choice (offered once the character reaches a subclass's level) ----
+        // ---- Subclass choice: at the class's Subclass Choice level (or later, if none was picked yet) ----
         String[] subclassPick = {null};
+        Runnable[] onSubclassChange = {() -> { }};
+        boolean needSubclass = false;
         if (currentSub == null || subAsset == null) {
             List<String> subNames = new ArrayList<>();
             Map<String, String> subInfo = new LinkedHashMap<>();
-            for (Map<String, Object> s : CustomAssets.subclassesFor(cls)) {
-                if (CustomAssets.intVal(s, "subclassLevel", 3) > newClassLevel) continue;
-                if (!Tags.allowedAsset(CustomAssets.SUBCLASSES, s)) continue;
+            for (Map<String, Object> s : ClassData.subclasses(cls)) {
+                if (ClassData.subclassLevel(cls, s) > newClassLevel) continue;
+                if (Tags.anyDisabled(ClassData.subclassTags(cls, s))) continue;
                 String n = CustomAssets.str(s, "name");
                 subNames.add(n);
                 StringBuilder sb = new StringBuilder(CustomAssets.str(s, "description"));
-                for (Map<String, Object> f : CustomAssets.featuresUpTo(s, newClassLevel)) {
-                    sb.append(sb.length() > 0 ? "\n\n" : "").append("Level ").append(CustomAssets.intVal(f, "level", 1))
-                            .append(": ").append(CustomAssets.str(f, "name"));
-                    if (!CustomAssets.str(f, "description").isEmpty()) sb.append(" — ").append(CustomAssets.str(f, "description"));
+                for (ClassFeatures.Feature f : ClassFeatures.fromAsset(s)) {
+                    sb.append(sb.length() > 0 ? "\n\n" : "").append("Level ").append(f.level).append(": ").append(f.name);
+                    if (!f.description.isEmpty()) sb.append(" — ").append(f.description);
                 }
                 subInfo.put(n, sb.toString());
             }
             if (!subNames.isEmpty()) {
-                String none = "No homebrew subclass";
-                subNames.add(none);
-                subInfo.put(none, "Keep going without one of the Asset Library's subclasses (for example, if you use a published subclass). You'll be offered the choice again next level.");
+                needSubclass = true;
                 add(content, subheading(cls + " Subclass"));
                 add(content, gap(8));
-                add(content, muted("Homebrew subclasses available at " + cls + " level " + newClassLevel + ". Their features up to this level apply right away."));
+                add(content, muted("Choose your subclass. Its features up to " + cls + " level " + newClassLevel + " apply right away."));
                 add(content, gap(8));
                 App.CheckListResult subList = App.buildCheckListPanel(subNames, 1, subInfo, infoTitle, infoText, false,
-                        Math.min(6, subNames.size()), sel -> {
-                            subclassPick[0] = sel.isEmpty() || none.equals(sel.get(0)) ? null : sel.get(0);
+                        Math.min(8, subNames.size()), sel -> {
+                            subclassPick[0] = sel.isEmpty() ? null : sel.get(0);
                             if (!sel.isEmpty()) {
                                 infoTitle.setText(sel.get(0));
                                 infoText.setText(subInfo.get(sel.get(0)));
                             }
+                            onSubclassChange[0].run();
                         });
                 add(content, subList.component);
                 add(content, gap(24));
             }
         }
+        final boolean subclassRequired = needSubclass;
 
         // ---- Feat selection state (built before HP so the HP preview can see CON changes) ----
         @SuppressWarnings("unchecked")
@@ -425,10 +421,20 @@ class LevelUpPanel {
             add(content, gap(24));
         }
 
-        // ---- Spells ----
-        Supplier<SpellChoice> spellSupplier = SpellData.isCaster(cls)
-                ? buildSpellSection(content, cls, oldClassLevel, newClassLevel, infoTitle, infoText)
-                : null;
+        // ---- Spells (rebuilt when the subclass pick changes: Eldritch Knight and Arcane Trickster bring their own) ----
+        JPanel spellHolder = column();
+        add(content, spellHolder);
+        @SuppressWarnings("unchecked")
+        Supplier<SpellChoice>[] spellSup = new Supplier[1];
+        Runnable rebuildSpells = () -> {
+            spellHolder.removeAll();
+            Map<String, Object> view = preview(cls, newClassLevels, subclassPick[0]);
+            spellSup[0] = ClassData.isCaster(view, cls) ? buildSpellSection(spellHolder, view, cls, oldClassLevel, newClassLevel, infoTitle, infoText) : null;
+            spellHolder.revalidate();
+            spellHolder.repaint();
+        };
+        rebuildSpells.run();
+        onSubclassChange[0] = rebuildSpells;
 
         refreshAll.run();
 
@@ -449,6 +455,11 @@ class LevelUpPanel {
                         : "Enter an HP die result from 1 to " + manualMax + ".");
                 return;
             }
+            if (subclassRequired && subclassPick[0] == null) {
+                infoTitle.setText("Subclass Needed");
+                infoText.setText("Choose your " + cls + " subclass for this level.");
+                return;
+            }
             FeatPick pick = null;
             if (feat || epic) {
                 pick = pickSupplier[0].get();
@@ -464,8 +475,8 @@ class LevelUpPanel {
                 }
             }
             SpellChoice spells = null;
-            if (spellSupplier != null) {
-                spells = spellSupplier.get();
+            if (spellSup[0] != null) {
+                spells = spellSup[0].get();
                 if (spells.error != null) {
                     infoTitle.setText("Spells Incomplete");
                     infoText.setText(spells.error);
@@ -475,7 +486,7 @@ class LevelUpPanel {
             applyLevelUp(cls, newClassLevels, newClassLevel, newLevel, roll, pick, spells, subclassPick[0]);
         });
 
-        boolean caster = spellSupplier != null;
+        boolean caster = spellSup[0] != null;
         setStep(content, infoPanel(infoTitle, infoText,
                         feat || epic ? "Choose your " + (epic ? "Epic Boon" : "feat") : caster ? "Choose your spells" : "Level " + newLevel,
                         feat || epic ? "Click (i) next to a feat to read what it does."
@@ -608,23 +619,26 @@ class LevelUpPanel {
         String error;
     }
 
-    private Supplier<SpellChoice> buildSpellSection(JPanel content, String cls, int oldClassLevel, int newClassLevel,
+    // `view` = the character as it will be after this level (new class levels, and the subclass being picked)
+    private Supplier<SpellChoice> buildSpellSection(JPanel content, Map<String, Object> view, String cls, int oldClassLevel, int newClassLevel,
                                                     JLabel infoTitle, JTextArea infoText) {
-        Map<String, List<String>> cur = CharacterStorage.recClassSpells(rec).getOrDefault(cls, CharacterStorage.emptyClassSpells());
-        Set<String> always = SpellData.alwaysPrepared(rec).keySet();
-        boolean wizard = SpellData.isPreparedFromBook(cls);
-        int oldMax = SpellData.maxSpellLevel(cls, oldClassLevel);
-        int maxLv = SpellData.maxSpellLevel(cls, newClassLevel);
+        Map<String, List<String>> cur = CharacterStorage.recClassSpells(view).getOrDefault(cls, CharacterStorage.emptyClassSpells());
+        Set<String> always = SpellData.alwaysPrepared(view).keySet();
+        String key = ClassData.casterKey(view, cls);
+        boolean wizard = SpellData.isPreparedFromBook(key);
+        int oldMax = SpellData.maxSpellLevel(key, oldClassLevel);
+        int maxLv = SpellData.maxSpellLevel(key, newClassLevel);
 
-        int cantripTarget = SpellData.cantripsKnown(cls, newClassLevel);
+        int cantripTarget = ClassData.cantripsKnown(view, cls, newClassLevel);
         int cantripNeed = Math.max(0, cantripTarget - cur.get("cantrips").size());
         int preparedNow = 0;
         for (String s : cur.get("prepared")) if (!always.contains(s)) preparedNow++;
-        int prepTarget = SpellData.preparedCount(cls, newClassLevel);
+        int prepTarget = SpellData.preparedCount(key, newClassLevel);
         int prepNeed = Math.max(0, prepTarget - preparedNow);
-        int bookNeed = wizard ? (newClassLevel == 1 ? 6 : 2) : 0;
+        int bookNeed = wizard ? SpellData.spellbookGain(key, newClassLevel) : 0;
         int arcanumLevel = 0;
-        if ("Warlock".equals(cls)) for (int[] a : SpellData.MYSTIC_ARCANUM) if (a[0] == newClassLevel) arcanumLevel = a[1];
+        String arcanumName = "";
+        for (ClassFeatures.Feature af : ClassData.arcanaAt(view, cls, newClassLevel)) { arcanumLevel = af.spellLevel; arcanumName = af.name; }
 
         add(content, subheading("Spells — " + cls));
         add(content, gap(8));
@@ -633,15 +647,15 @@ class LevelUpPanel {
         add(content, bullet("Prepared spells: " + preparedNow + " → " + prepTarget + (prepNeed > 0 ? "   (prepare " + prepNeed + " more)" : "")));
         add(content, bullet(maxLv > oldMax
                 ? "Spell level unlocked: you can now prepare level " + maxLv + " " + cls + " spells."
-                : "Highest spell level: " + maxLv + (maxLv < 9 && !"Warlock".equals(cls) ? nextSpellLevelText(cls, newClassLevel, maxLv) : "")));
-        if (wizard) add(content, bullet("Spellbook: add " + bookNeed + " Wizard spells (level " + maxLv + " or lower) for free."));
-        if (arcanumLevel > 0) add(content, bullet("Mystic Arcanum: choose one level " + arcanumLevel + " Warlock spell, cast once per Long Rest without a slot."));
+                : "Highest spell level: " + maxLv + (maxLv < 9 && !SpellData.isPact(key) ? nextSpellLevelText(key, cls, newClassLevel, maxLv) : "")));
+        if (wizard) add(content, bullet("Spellbook: add " + bookNeed + " " + cls + " spells (level " + maxLv + " or lower) for free."));
+        if (arcanumLevel > 0) add(content, bullet(arcanumName + ": choose one level " + arcanumLevel + " " + cls + " spell, cast once per Long Rest without a slot."));
         add(content, gap(12));
 
         Runnable noop = () -> { };
         Set<String> knownCantrips = new HashSet<>(cur.get("cantrips"));
         knownCantrips.addAll(always);
-        List<Spell> cantripOptions = filter(SpellData.classSpells(cls, 0, 0), knownCantrips);
+        List<Spell> cantripOptions = filter(SpellData.classSpells(view, cls, newClassLevel, 0, 0), knownCantrips);
 
         SpellPicker cantripPicker = null;
         if (cantripNeed > 0) {
@@ -656,7 +670,7 @@ class LevelUpPanel {
         if (wizard) {
             add(content, label("Add " + bookNeed + " spells to your spellbook:"));
             add(content, gap(6));
-            bookPicker = new SpellPicker(cls, filter(SpellData.classSpells(cls, 1, maxLv), new HashSet<>(cur.get("spellbook"))),
+            bookPicker = new SpellPicker(cls, filter(SpellData.classSpells(view, cls, newClassLevel, 1, maxLv), new HashSet<>(cur.get("spellbook"))),
                     bookNeed, infoTitle, infoText, null);
             add(content, bookPicker.panel);
             add(content, gap(16));
@@ -685,7 +699,7 @@ class LevelUpPanel {
                     }
                     opts.sort(Comparator.comparingInt((Spell s) -> s.level).thenComparing(s -> s.name));
                 } else {
-                    opts = filter(SpellData.classSpells(cls, 1, maxLv), notPreparable);
+                    opts = filter(SpellData.classSpells(view, cls, newClassLevel, 1, maxLv), notPreparable);
                 }
                 add(prepHolder, label("Prepare " + prepNeed + " more spell" + (prepNeed == 1 ? "" : "s")
                         + (wizard ? " from your spellbook:" : " (level " + maxLv + " or lower):")));
@@ -708,9 +722,9 @@ class LevelUpPanel {
 
         SpellPicker arcanumPicker = null;
         if (arcanumLevel > 0) {
-            add(content, label("Mystic Arcanum (level " + arcanumLevel + "):"));
+            add(content, label(arcanumName + " (level " + arcanumLevel + "):"));
             add(content, gap(6));
-            arcanumPicker = new SpellPicker(cls, filter(SpellData.classSpells(cls, arcanumLevel, arcanumLevel), new HashSet<>(cur.get("arcanum"))),
+            arcanumPicker = new SpellPicker(cls, filter(SpellData.classSpells(view, cls, newClassLevel, arcanumLevel, arcanumLevel), new HashSet<>(cur.get("arcanum"))),
                     1, infoTitle, infoText, noop);
             add(content, arcanumPicker.panel);
             add(content, gap(16));
@@ -719,7 +733,7 @@ class LevelUpPanel {
         // ---- Optional swaps (only when the class already had spells) ----
         SpellPicker cantripOutPicker = null, cantripInPicker = null, spellOutPicker = null, spellInPicker = null;
         if (oldClassLevel >= 1) {
-            boolean levelUpSwap = "Bard".equals(cls) || "Sorcerer".equals(cls) || "Warlock".equals(cls);
+            boolean levelUpSwap = SpellData.isLearned(key);
             if (cantripTarget > 0 && !cur.get("cantrips").isEmpty() && !cantripOptions.isEmpty()) {
                 add(content, subheading("Replace a cantrip (optional)"));
                 add(content, gap(4));
@@ -746,7 +760,7 @@ class LevelUpPanel {
                     if (s != null && s.level >= 1 && s.level <= maxLv && !notPreparable.contains(n)) inOptions.add(s);
                 }
             } else {
-                inOptions = filter(SpellData.classSpells(cls, 1, maxLv), notPreparable);
+                inOptions = filter(SpellData.classSpells(view, cls, newClassLevel, 1, maxLv), notPreparable);
             }
             if (!swappable.isEmpty() && !inOptions.isEmpty()) {
                 add(content, subheading("Replace a prepared spell (optional)"));
@@ -840,9 +854,9 @@ class LevelUpPanel {
         return out;
     }
 
-    private static String nextSpellLevelText(String cls, int classLevel, int maxLv) {
+    private static String nextSpellLevelText(String key, String cls, int classLevel, int maxLv) {
         for (int l = classLevel + 1; l <= FeatData.MAX_LEVEL; l++) {
-            if (SpellData.maxSpellLevel(cls, l) > maxLv) return "   (level " + (maxLv + 1) + " spells at " + cls + " level " + l + ")";
+            if (SpellData.maxSpellLevel(key, l) > maxLv) return "   (level " + (maxLv + 1) + " spells at " + cls + " level " + l + ")";
         }
         return "";
     }
@@ -1007,6 +1021,18 @@ class LevelUpPanel {
         }
     }
 
+    // The character as it will be after this level: new class levels, plus the subclass being picked
+    private Map<String, Object> preview(String cls, Map<String, Integer> newClassLevels, String subclass) {
+        Map<String, Object> view = new LinkedHashMap<>(rec);
+        view.put("classLevels", new LinkedHashMap<String, Object>(newClassLevels));
+        if (subclass != null) {
+            Map<String, Object> subs = new LinkedHashMap<>(CustomAssets.recSubclasses(rec));
+            subs.put(cls, subclass);
+            view.put("subclasses", subs);
+        }
+        return view;
+    }
+
     private void applyLevelUp(String cls, LinkedHashMap<String, Integer> newClassLevels, int newClassLevel,
                               int newLevel, int roll, FeatPick pick, SpellChoice spells, String subclass) {
         Map<String, Object> out = new LinkedHashMap<>(rec);
@@ -1137,8 +1163,8 @@ class LevelUpPanel {
         } else {
             Object sub = CustomAssets.recSubclasses(rec).get(cls);
             Map<String, Object> subAsset = sub == null ? null : CustomAssets.subclassAsset(cls, String.valueOf(sub));
-            if (subAsset != null && CustomAssets.intVal(subAsset, "subclassLevel", 3) > cl - 1) add(content, bullet("Subclass: " + sub));
-            if (SpellData.isCaster(cls)) add(content, bullet("Spells beyond what " + cls + " level " + (cl - 1) + " allows (the most recently added go first)"));
+            if (subAsset != null && ClassData.subclassLevel(cls, subAsset) > cl - 1) add(content, bullet("Subclass: " + sub));
+            if (ClassData.isCaster(rec, cls)) add(content, bullet("Spells beyond what " + cls + " level " + (cl - 1) + " allows (the most recently added go first)"));
         }
         JButton back = new JButton("← Back");
         App.styleSecondaryButton(back);
@@ -1198,7 +1224,10 @@ class LevelUpPanel {
         Map<String, Object> subs = new LinkedHashMap<>(CustomAssets.recSubclasses(rec));
         Object sub = subs.get(cls);
         Map<String, Object> subAsset = sub == null ? null : CustomAssets.subclassAsset(cls, String.valueOf(sub));
-        if (newCl <= 0 || (subAsset != null && CustomAssets.intVal(subAsset, "subclassLevel", 3) > newCl)) subs.remove(cls);
+        String key = ClassData.casterKey(rec, cls); // before the subclass may be removed
+        int oldArcana = ClassData.arcanumCount(rec, cls, cl), newArcana = ClassData.arcanumCount(rec, cls, newCl);
+        int oldCantrips = ClassData.cantripsKnown(rec, cls, cl), newCantrips = ClassData.cantripsKnown(rec, cls, newCl);
+        if (newCl <= 0 || (subAsset != null && ClassData.subclassLevel(cls, subAsset) > newCl)) subs.remove(cls);
         out.put("subclasses", subs);
 
         LinkedHashMap<String, Map<String, List<String>>> spells = CharacterStorage.recClassSpells(rec);
@@ -1206,10 +1235,10 @@ class LevelUpPanel {
             spells.remove(cls);
         } else if (spells.containsKey(cls)) {
             Map<String, List<String>> lists = spells.get(cls);
-            trimNewest(lists.get("cantrips"), SpellData.cantripsKnown(cls, cl), SpellData.cantripsKnown(cls, newCl));
-            trimNewest(lists.get("prepared"), SpellData.preparedCount(cls, cl), SpellData.preparedCount(cls, newCl));
-            if (SpellData.isPreparedFromBook(cls)) trimNewest(lists.get("spellbook"), 6 + 2 * (cl - 1), 6 + 2 * (newCl - 1));
-            if ("Warlock".equals(cls)) trimNewest(lists.get("arcanum"), arcanumCount(cl), arcanumCount(newCl));
+            trimNewest(lists.get("cantrips"), oldCantrips, newCantrips);
+            trimNewest(lists.get("prepared"), SpellData.preparedCount(key, cl), SpellData.preparedCount(key, newCl));
+            if (SpellData.isPreparedFromBook(key)) trimNewest(lists.get("spellbook"), SpellData.spellbookSize(key, cl), SpellData.spellbookSize(key, newCl));
+            trimNewest(lists.get("arcanum"), oldArcana, newArcana);
         }
         out.put("classSpells", CharacterStorage.classSpellsToJson(spells));
 
@@ -1226,12 +1255,6 @@ class LevelUpPanel {
     private static void trimNewest(List<String> list, int oldMax, int newMax) {
         int drop = Math.min(list.size() - newMax, Math.max(0, oldMax - newMax));
         for (int i = 0; i < drop; i++) list.remove(list.size() - 1);
-    }
-
-    private static int arcanumCount(int warlockLevel) {
-        int n = 0;
-        for (int l : new int[]{11, 13, 15, 17}) if (warlockLevel >= l) n++;
-        return n;
     }
 
     // ---------------------------------------------------------------
@@ -1272,12 +1295,21 @@ class LevelUpPanel {
         return (v == null || NO_INCREASE.equals(v)) ? null : String.valueOf(v);
     }
 
-    private static List<String> multiclassChoices(Map<String, Integer> classLevels) {
+    private List<String> multiclassChoices(Map<String, Integer> classLevels) {
         List<String> out = new ArrayList<>();
         for (String c : FeatData.multiclassOptions()) {
             if (!classLevels.containsKey(c) && Tags.allowed(CustomAssets.CLASSES, c)) out.add(c);
         }
+        out.removeIf(c -> !multiclassAllowed(c));
         return out;
+    }
+
+    // 2024 rule: you need the ability scores of the new class and of every class you already have
+    private boolean multiclassAllowed(String cls) {
+        Map<String, Integer> stats = CharacterStorage.recStatsMap(rec);
+        if (!ClassData.meetsMulticlass(cls, stats)) return false;
+        for (String have : CharacterStorage.recClassLevels(rec).keySet()) if (!ClassData.meetsMulticlass(have, stats)) return false;
+        return true;
     }
 
     private static String classSummary(Map<String, Integer> classLevels) {
@@ -1289,7 +1321,7 @@ class LevelUpPanel {
 
     private static String nextFeatText(String cls, int newClassLevel) {
         for (int l = newClassLevel + 1; l <= FeatData.MAX_LEVEL; l++) {
-            if (FeatData.grantsEpicBoon(l)) return " Next: Epic Boon at " + cls + " level " + l + ".";
+            if (FeatData.grantsEpicBoon(cls, l)) return " Next: Epic Boon at " + cls + " level " + l + ".";
             if (FeatData.grantsFeat(cls, l)) return " Next feat at " + cls + " level " + l + ".";
         }
         return "";
@@ -1419,15 +1451,16 @@ class LevelUpPanel {
     }
 
     // A homebrew feature line: click it to read the full text in the info panel
-    private static JLabel featureBullet(Map<String, Object> f, String source, JLabel infoTitle, JTextArea infoText) {
-        String name = CustomAssets.str(f, "name");
-        JLabel l = bullet("Feature: " + name + "   (" + source + ")");
+    private static JLabel featureBullet(ClassFeatures.Feature fe, String source, JLabel infoTitle, JTextArea infoText) {
+        String name = fe.name;
+        boolean res = ClassFeatures.K_RESOURCE.equals(fe.kind);
+        JLabel l = bullet((res ? "Class Resource: " : "Feature: ") + name + "   (" + source + ")");
         l.setForeground(App.GOLD);
-        l.setToolTipText("Click to read this feature");
+        l.setToolTipText("Click to read this " + (res ? "resource" : "feature"));
         App.clickable(l, () -> {
             infoTitle.setText(name);
-            String d = CustomAssets.str(f, "description");
-            List<String> mech = ClassFeatures.mechanics(ClassFeatures.parse(f), null, CustomAssets.intVal(f, "level", 1), null, "");
+            String d = fe.description;
+            List<String> mech = ClassFeatures.mechanics(fe, null, fe.level, null, "");
             infoText.setText(source + "\n\n" + (d.isEmpty() ? "No description." : d)
                     + (mech.isEmpty() ? "" : "\n\n• " + String.join("\n• ", mech))
                     + "\n\nUses, choices (like Expertise) and details are on the character sheet's Features & Traits.");

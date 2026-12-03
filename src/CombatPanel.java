@@ -2537,8 +2537,10 @@ private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.A
         for (int i = 0; i < rollDice.size(); i++) s += (Integer) rollDice.get(i)[0] > 0 ? dieRolls[i] : -dieRolls[i];
         return s;
     };
-    java.util.function.BooleanSupplier isHit = () -> !sanctFail[0] && (natural[0] == 20 || (natural[0] != 1 && rollTotal.getAsInt() >= effAC.getAsInt()));
-    java.util.function.BooleanSupplier isCrit = () -> isHit.getAsBoolean() && (natural[0] == 20 || tc.autoCrit);
+    // Critical Hit range: 20, or lower from a class feature's "Critical Hit on" part (Champion's Improved Critical)
+    int critMin = PC.equals(att.kind) && att.source != null ? ClassFeatures.critRange(att.source) : 20;
+    java.util.function.BooleanSupplier isHit = () -> !sanctFail[0] && (natural[0] >= critMin || (natural[0] != 1 && rollTotal.getAsInt() >= effAC.getAsInt()));
+    java.util.function.BooleanSupplier isCrit = () -> isHit.getAsBoolean() && (natural[0] >= critMin || tc.autoCrit);
 
     rollDmg.addActionListener(e -> {
         boolean crit = isCrit.getAsBoolean();

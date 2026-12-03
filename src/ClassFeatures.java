@@ -1,35 +1,37 @@
 import java.util.*;
 import java.util.List;
 
-// Class features as modular building blocks (2024 PHB, levels 1-2 built in; homebrew classes and subclasses build
-// their own from the same parts in the Asset Library).
+// Class features as modular building blocks. Every class and subclass (the official ones in classes.json and homebrew
+// ones from the Asset Library) is a list of these, edited in FeatureEditor; no class is defined in code.
 //
-// A feature is plain JSON, the same shape for built-in and homebrew features (homebrew stores it in the class /
-// subclass asset's "features" list; FeatureEditor edits it). Only "name" and "description" are free text, and they're
-// cosmetic: everything the rules use is a number, a dropdown or a checkbox.
-//   level, name, description, activation (ACTIVATIONS)
-//   uses        : Amount (how many uses the feature's own pool has), recharge (RECHARGES)
-//   shareWith   : name of another feature of the same class whose uses this one spends ("" = its own); cost: uses per activation
-//   spendAny    : the user picks how many uses to spend (Lay on Hands: 1 use = 1 Hit Point healed)
-//   target, range (ft.), onlyTypes [creature types]; dcAbility: the ability its save DC uses (8 + PB + modifier)
-//   heal, damage: Dice; damageType, damageType2 (choose one when used); save (ability, "" = none), halfOnSave
-//   effect  : {duration, sustain, endOnDamage, endOnIncap, noSpells, advStr, recklessAtk, advAgainst, advSpellAtk,
-//              conds[], resist[], advSaves[], meleeDamage: Amount, ac, speed, dcBonus, inspiration: Dice, tempHp: Dice}
-//   economy : {extraAction, actions[] (Dash / Disengage / Dodge / Hide), strikes, needsAttack, beforeAttack,
-//              restore (RESTORES), restorePool (feature name), removeConds[], removeCost}
-//   onHit   : {dice: Dice, finesseOrRanged, needsAdvantage, meleeOnly}   (once per turn, added to a weapon hit)
-//   passive : {unarmoredAc (ability or ""), unarmoredShield, unarmoredSpeed: Amount, jackOfAllTrades, advSaves[],
-//              martialArts: Amount (die size), bonusActions[], weaponTraining[], armorTraining[], weaponMastery: Amount}
-//   choice  : {kind (CHOICE_KINDS), count: Amount, options[] (optional subset of the kind's list)}
+// A feature is plain JSON (the class / subclass asset's "features" list). Only "name" and "description" are free text.
+//   kind = "Feature"          : the schema in FeatureSchema (uses, duration, activations, magical, condition, effects) + choice
+//   kind = "ASI / Feat"         : an Ability Score Improvement or feat at this level; epic: an Epic Boon (level 19)
+//   kind = "Magic List Unlock"  : list (a Lists asset), listMode (LIST_MODES), spellLevel (Arcanum: the one spell level),
+//                                 freeCasts: Amount (casts per Long Rest without a slot, e.g. Favored Enemy)
+//   kind = "Subclass Choice"    : the class level its subclass is chosen at (the class asset's "subclasses" tab)
+//   choice  : {kind (CHOICE_KINDS), count: Amount, options[] (optional subset of the kind's list),
+//              items[] (kind "Options": each option is itself a feature; the picked ones apply their parts)}
 //   Amount  : {kind (AMOUNTS), value, ability, mult, table[20]}
-//   Dice    : {count: Amount, die: Amount, ability ("" / STR..CHA), addLevel, bonus}
+//   Dice    : {count: Amount, die: Amount, ability ("" / STR..CHA), addLevel, addHalfLevel, addPb, bonus}
+// parse() compiles a Feature's schema into the Feature fields below (FeatureSchema.compile); JSON in the older parts format
+// (activation / effect / economy / onHit / passive, read by parseLegacy) is upgraded first. Class Resources (the asset's
+// "resources") are read by resource() and join a character's features as pool owners (kind K_RESOURCE).
 //
 // Saved on the character record (CharacterStorage.carryOverProgression keeps both on wizard edits):
-//   featureUses    : {"Barbarian:Rage": 1}            uses SPENT per pool (pool key = class + ":" + owning feature)
+//   featureUses    : {"Barbarian:Rages": 1}           uses SPENT per pool (pool key = class + ":" + owning feature / resource)
 //   featureChoices : {"Rogue:Expertise": [skills]}    picks made on the sheet (Expertise, Fighting Style, Metamagic...)
 // Combat copies the uses left when a token is placed and at Start Combat (Tok.featureUses) and never writes back.
 class ClassFeatures {
 
+// ---- what an ability is (the Levels tab's "Add ability" menu) ----
+static final String K_FEATURE = "Feature", K_ASI = "ASI / Feat", K_LIST = "Magic List Unlock", K_SUBCLASS = "Subclass Choice";
+static final String[] KINDS = {K_FEATURE, K_ASI, K_LIST, K_SUBCLASS};
+// Class Resources (not an ability kind: the class editor's Resources tab). They join a character's features as pool owners.
+static final String K_RESOURCE = "Resource", R_VALUE = "Value", R_DICE = "Dice";
+static final String[] RESOURCE_TYPES = {R_VALUE, R_DICE};
+static final String L_CHOOSE = "Spells it can choose from", L_ALWAYS = "Always prepared", L_ARCANUM = "One spell of a set level, once per Long Rest";
+static final String[] LIST_MODES = {L_CHOOSE, L_ALWAYS, L_ARCANUM};
 // ---- activation ----
 static final String PASSIVE = "Passive", ACTION = "Action", MAGIC = "Magic action", BONUS = "Bonus Action", REACTION = "Reaction",
         FREE = "No action (on your turn)", ON_HIT = "When you hit (once per turn)", INITIATIVE = "When you roll Initiative",
@@ -69,8 +71,10 @@ static final int[] DIE_SIZES = {4, 6, 8, 10, 12, 20};
 // ---- choices made on the sheet ----
 static final String C_NONE = "None", C_EXPERTISE = "Expertise", C_SKILL = "Skill proficiency", C_LANGUAGE = "Language",
         C_STYLE = "Fighting Style", C_METAMAGIC = "Metamagic", C_INVOCATION = "Eldritch Invocation",
-        C_DIVINE_ORDER = "Divine Order", C_PRIMAL_ORDER = "Primal Order", C_FORM = "Creature form";
-static final String[] CHOICE_KINDS = {C_NONE, C_EXPERTISE, C_SKILL, C_LANGUAGE, C_STYLE, C_METAMAGIC, C_INVOCATION, C_DIVINE_ORDER, C_PRIMAL_ORDER, C_FORM};
+        C_DIVINE_ORDER = "Divine Order", C_PRIMAL_ORDER = "Primal Order", C_FORM = "Creature form",
+        C_OPTIONS = "Options (defined on this feature)", C_TOOL = "Tool proficiency";
+// Divine Order / Primal Order are older names: they now read as Options (the official classes define their items)
+static final String[] CHOICE_KINDS = {C_NONE, C_OPTIONS, C_EXPERTISE, C_SKILL, C_TOOL, C_LANGUAGE, C_STYLE, C_METAMAGIC, C_INVOCATION, C_FORM};
 
 static final String[] FIGHTING_STYLES = {"Archery", "Blind Fighting", "Defense", "Dueling", "Great Weapon Fighting", "Interception",
         "Protection", "Thrown Weapon Fighting", "Two-Weapon Fighting", "Unarmed Fighting", "Blessed Warrior", "Druidic Warrior"};
@@ -130,10 +134,6 @@ static {
     OPTION_INFO.put("Pact of the Chain", "You learn Find Familiar and can cast it as a Magic action without a slot; your familiar can take special forms.");
     OPTION_INFO.put("Pact of the Tome", "A Book of Shadows holds three cantrips and two level 1 Ritual spells of your choice, always prepared.");
     OPTION_INFO.put("Repelling Blast", "When you hit a Large or smaller creature with a Warlock damage cantrip you choose, you can push it up to 10 feet straight away.");
-    OPTION_INFO.put("Protector", "Trained for battle: proficiency with Martial weapons and training with Heavy armor (applied to your attacks and the sheet).");
-    OPTION_INFO.put("Thaumaturge", "You know one extra cantrip from the Cleric spell list, and you add your Wisdom modifier (minimum +1) to Intelligence (Arcana or Religion) checks.");
-    OPTION_INFO.put("Magician", "You know one extra cantrip from the Druid spell list, and you add your Wisdom modifier (minimum +1) to Intelligence (Arcana or Nature) checks.");
-    OPTION_INFO.put("Warden", "Trained for battle: proficiency with Martial weapons and training with Medium armor (applied to your attacks and the sheet).");
 }
 
 // Options a choice kind offers (before the feature narrows them down)
@@ -144,12 +144,11 @@ static List<String> optionsFor(String kind, Map<?, ?> rec) {
             return new ArrayList<>(CharacterStorage.recSkillProficiencies(rec));
         }
         case C_SKILL: return Arrays.asList(GameData.ALL_SKILLS);
+        case C_TOOL: return GameData.allTools();
         case C_LANGUAGE: return new ArrayList<>(GameData.LANGUAGE_INFO.keySet());
         case C_STYLE: return Arrays.asList(FIGHTING_STYLES);
         case C_METAMAGIC: return new ArrayList<>(METAMAGIC.keySet());
         case C_INVOCATION: return Arrays.asList(INVOCATIONS);
-        case C_DIVINE_ORDER: return Arrays.asList("Protector", "Thaumaturge");
-        case C_PRIMAL_ORDER: return Arrays.asList("Magician", "Warden");
         case C_FORM: { // every NPC (built-in beasts + homebrew); ClassFeatures.choiceOptions narrows it by type, CR and Fly Speed
             List<String> out = new ArrayList<>();
             for (Map<String, Object> n : CustomAssets.placeableNpcs()) if (!out.contains(CustomAssets.str(n, "name"))) out.add(CustomAssets.str(n, "name"));
@@ -164,11 +163,25 @@ static List<String> allOptionsFor(String kind) {
     return optionsFor(kind, null);
 }
 
+// Rules text for one option of a feature's choice (Options items describe themselves)
+static String optionInfo(Feature f, String option) {
+    if (C_OPTIONS.equals(f.choiceKind)) {
+        for (Feature it : optionItems(f)) {
+            if (!it.name.equalsIgnoreCase(option)) continue;
+            List<String> mech = mechanics(it, null, f.level, null, "");
+            return (it.description.isEmpty() ? it.name + "." : it.description) + (mech.isEmpty() ? "" : "\n\n" + String.join("\n", mech));
+        }
+        return option + ".";
+    }
+    return optionInfo(f.choiceKind, option);
+}
+
 static String optionInfo(String kind, String option) {
     if (C_EXPERTISE.equals(kind)) return "Expertise in " + option + ": your Proficiency Bonus is doubled for checks with it. "
             + GameData.SKILL_INFO.getOrDefault(option, "");
     if (C_SKILL.equals(kind)) return "Proficiency in " + option + ". " + GameData.SKILL_INFO.getOrDefault(option, "");
     if (C_LANGUAGE.equals(kind)) return GameData.LANGUAGE_INFO.getOrDefault(option, "A language you know.");
+    if (C_TOOL.equals(kind)) return "Proficiency with " + option + ": add your Proficiency Bonus to ability checks you make with it. " + GameData.toolInfo(option);
     if (C_FORM.equals(kind)) {
         Map<String, Object> n = formNpc(option);
         return n == null ? "A creature form." : CustomAssets.npcStatText(n);
@@ -341,7 +354,8 @@ static Amount levelTimes(int mult) {
 static class Dice {
     Amount count = Amount.fixed(1), die = Amount.fixed(6);
     String ability = "";
-    boolean addLevel;
+    boolean addLevel, addHalfLevel; // + class level, or + half class level (round down)
+    boolean addPb;                  // + Proficiency Bonus
     int bonus;
 
     static Dice of(Object o) {
@@ -355,6 +369,8 @@ static class Dice {
         String ab = CustomAssets.str(m, "ability");
         d.ability = Arrays.asList(ABILITIES).contains(ab) ? ab : "";
         d.addLevel = CustomAssets.bool(m, "addLevel");
+        d.addHalfLevel = CustomAssets.bool(m, "addHalfLevel");
+        d.addPb = CustomAssets.bool(m, "addPb");
         d.bonus = CustomAssets.intVal(m, "bonus", 0);
         return d;
     }
@@ -365,6 +381,8 @@ static class Dice {
         m.put("die", die.toJson());
         if (!ability.isEmpty()) m.put("ability", ability);
         if (addLevel) m.put("addLevel", true);
+        if (addHalfLevel) m.put("addHalfLevel", true);
+        if (addPb) m.put("addPb", true);
         if (bonus != 0) m.put("bonus", bonus);
         return m;
     }
@@ -378,8 +396,9 @@ static class Dice {
     int sides(Map<?, ?> rec, int lv) { return Math.max(1, die.eval(rec, lv)); }
 
     int flat(Map<?, ?> rec, int lv) {
-        int f = bonus + (addLevel ? Math.max(1, lv) : 0);
+        int f = bonus + (addLevel ? Math.max(1, lv) : 0) + (addHalfLevel ? Math.max(1, lv) / 2 : 0);
         if (!ability.isEmpty() && rec != null) f += GameData.abilityModifier(CharacterStorage.recStatsMap(rec).getOrDefault(ability, 10));
+        if (addPb) f += GameData.proficiencyBonus(rec == null ? Math.max(1, lv) : CharacterStorage.recLevel(rec));
         return f;
     }
 
@@ -392,6 +411,8 @@ static class Dice {
             if (!(A_FIXED.equals(count.kind) && count.value == 0)) sb.append(c).append("d").append(s);
             if (!ability.isEmpty()) sb.append(sb.length() > 0 ? " + " : "").append(ability).append(" modifier");
             if (addLevel) sb.append(sb.length() > 0 ? " + " : "").append("class level");
+            if (addHalfLevel) sb.append(sb.length() > 0 ? " + " : "").append("half class level");
+            if (addPb) sb.append(sb.length() > 0 ? " + " : "").append("Proficiency Bonus");
             if (bonus != 0) sb.append(sb.length() > 0 ? (bonus > 0 ? " + " : " − ") : "").append(Math.abs(bonus));
             return sb.length() == 0 ? "0" : sb.toString();
         }
@@ -420,6 +441,20 @@ static final class Feature {
     Map<String, Object> json;
     String name = "", description = "", activation = PASSIVE;
     int level = 1;
+    // what kind of ability it is (K_FEATURE unless it's an ASI, a spell list unlock or the subclass level)
+    String kind = K_FEATURE;
+    boolean epic;                       // ASI: Epic Boon
+    String list = "", listMode = L_CHOOSE;
+    int spellLevel = 1;                 // Arcanum: the spell level of its one spell
+    Amount freeCasts;                   // list spells cast this many times per Long Rest without a slot
+    // always-on extras (passive)
+    Amount attacks;                     // attacks per Attack action (Extra Attack)
+    int critRange = 20, hpPerLevel, passiveSpeed, darkvision, extraCantrips;
+    List<String> skills = new ArrayList<>(), saves = new ArrayList<>(), tools = new ArrayList<>(), languages = new ArrayList<>(),
+            passiveResist = new ArrayList<>(), skillBonusSkills = new ArrayList<>();
+    String skillBonusAbility = "";
+    // choice kind Options: each option is a feature of its own
+    List<Feature> items = new ArrayList<>();
     // uses
     Amount uses;
     String recharge = R_LONG, shareWith = "";
@@ -461,13 +496,26 @@ static final class Feature {
     List<String> formTypes = new ArrayList<>();
     Amount maxCr;
     int flyFrom;
+    // schema extras (FeatureSchema): what the engine reads beyond the fields above, and what it only shows
+    boolean magical, concentration, perTurn;
+    String durationType = "";
+    List<FeatureSchema.Rule> replenish = new ArrayList<>();
+    List<Map<String, Object>> condition = new ArrayList<>(), endCondition = new ArrayList<>();
+    List<String> triggers = new ArrayList<>(), logged = new ArrayList<>();
+    // a Class Resource (kind K_RESOURCE): a value or a number of dice of a size (die, by class level)
+    boolean dice;
+    Amount die;
 
     boolean hasEffect() {
         return !D_NONE.equals(duration);
     }
 
     boolean usable() {
-        return !PASSIVE.equals(activation) && !ON_HIT.equals(activation) && !FAILED_CHECK.equals(activation);
+        return K_FEATURE.equals(kind) && !PASSIVE.equals(activation) && !ON_HIT.equals(activation) && !FAILED_CHECK.equals(activation);
+    }
+
+    boolean isKind(String k) {
+        return k.equals(kind);
     }
 
     boolean hasUses() {
@@ -479,7 +527,67 @@ static final class Feature {
     }
 }
 
+// A feature from its JSON. Features (kind "Feature") are read through FeatureSchema: older JSON is upgraded first, then
+// compiled into the fields the engine reads. ASI / Feat, Magic List Unlock and Subclass Choice keep their small fields.
 static Feature parse(Map<?, ?> m) {
+    String kd = CustomAssets.str(m, "kind");
+    if (Arrays.asList(KINDS).contains(kd) && !K_FEATURE.equals(kd)) return parseLegacy(m);
+    Map<String, Object> v2 = FeatureSchema.isV2(m) ? FeatureSchema.map(m) : FeatureSchema.upgrade(m);
+    Feature f = new Feature();
+    f.json = v2;
+    f.name = CustomAssets.str(v2, "name").trim();
+    f.description = CustomAssets.str(v2, "description");
+    f.level = Math.max(1, Math.min(20, CustomAssets.intVal(v2, "level", 1)));
+    f.kind = K_FEATURE;
+    FeatureSchema.compile(v2, f);
+    parseChoice(v2, f);
+    return f;
+}
+
+// A Class Resource (the class editor's Resources tab): a pool of uses (or dice) that features spend through their Uses row
+static Feature resource(Map<?, ?> m) {
+    Feature f = new Feature();
+    f.json = FeatureSchema.map(m);
+    f.kind = K_RESOURCE;
+    f.name = CustomAssets.str(m, "name").trim();
+    f.description = CustomAssets.str(m, "description");
+    f.level = Math.max(1, Math.min(20, CustomAssets.intVal(m, "level", 1)));
+    f.uses = Amount.of(m.get("max"));
+    if (f.uses == null) f.uses = Amount.fixed(1);
+    f.dice = R_DICE.equals(CustomAssets.str(m, "type"));
+    f.die = f.dice ? Amount.of(m.get("die")) : null;
+    if (f.dice && f.die == null) f.die = Amount.fixed(6);
+    f.replenish = FeatureSchema.rules(m.get("replenish"));
+    f.recharge = FeatureSchema.rechargeText(f.replenish);
+    return f;
+}
+
+private static void parseChoice(Map<?, ?> m, Feature f) {
+    if (!(m.get("choice") instanceof Map)) return;
+    Map<?, ?> e = (Map<?, ?>) m.get("choice");
+    String k = CustomAssets.str(e, "kind");
+    if (C_DIVINE_ORDER.equals(k) || C_PRIMAL_ORDER.equals(k)) k = C_OPTIONS; // older name
+    f.choiceKind = Arrays.asList(CHOICE_KINDS).contains(k) ? k : C_NONE;
+    if (e.get("items") instanceof List) {
+        for (Object o : (List<?>) e.get("items")) {
+            if (!(o instanceof Map)) continue;
+            Feature it = parse((Map<?, ?>) o);
+            if (!it.name.isEmpty()) {
+                it.level = f.level;
+                f.items.add(it);
+            }
+        }
+    }
+    f.choiceCount = Amount.of(e.get("count"));
+    if (f.choiceCount == null) f.choiceCount = Amount.fixed(1);
+    f.choiceOptions = CustomAssets.list(e, "options");
+    f.formTypes = CustomAssets.list(e, "formTypes");
+    f.maxCr = Amount.of(e.get("maxCr"));
+    f.flyFrom = Math.max(0, CustomAssets.intVal(e, "flyFrom", 0));
+}
+
+// The older parts format (activation / effect / economy / onHit / passive); FeatureSchema.upgrade reads features through it
+static Feature parseLegacy(Map<?, ?> m) {
     Feature f = new Feature();
     Map<String, Object> copy = new LinkedHashMap<>();
     for (Map.Entry<?, ?> en : m.entrySet()) copy.put(String.valueOf(en.getKey()), en.getValue());
@@ -489,6 +597,14 @@ static Feature parse(Map<?, ?> m) {
     f.level = Math.max(1, Math.min(20, CustomAssets.intVal(m, "level", 1)));
     String act = CustomAssets.str(m, "activation");
     f.activation = Arrays.asList(ACTIVATIONS).contains(act) ? act : PASSIVE;
+    String kd = CustomAssets.str(m, "kind");
+    f.kind = Arrays.asList(KINDS).contains(kd) ? kd : K_FEATURE;
+    f.epic = CustomAssets.bool(m, "epic");
+    f.list = CustomAssets.str(m, "list").trim();
+    String lm = CustomAssets.str(m, "listMode");
+    f.listMode = Arrays.asList(LIST_MODES).contains(lm) ? lm : L_CHOOSE;
+    f.spellLevel = Math.max(0, Math.min(9, CustomAssets.intVal(m, "spellLevel", 1)));
+    f.freeCasts = Amount.of(m.get("freeCasts"));
     f.uses = Amount.of(m.get("uses"));
     String rc = CustomAssets.str(m, "recharge");
     f.recharge = Arrays.asList(RECHARGES).contains(rc) ? rc : R_LONG;
@@ -565,11 +681,40 @@ static Feature parse(Map<?, ?> m) {
         f.weaponTraining = CustomAssets.list(e, "weaponTraining");
         f.armorTraining = CustomAssets.list(e, "armorTraining");
         f.weaponMastery = Amount.of(e.get("weaponMastery"));
+        f.attacks = Amount.of(e.get("attacks"));
+        int cr = CustomAssets.intVal(e, "critRange", 20);
+        f.critRange = cr >= 15 && cr <= 20 ? cr : 20;
+        f.hpPerLevel = Math.max(0, CustomAssets.intVal(e, "hpPerLevel", 0));
+        f.passiveSpeed = CustomAssets.intVal(e, "speed", 0);
+        f.darkvision = Math.max(0, CustomAssets.intVal(e, "darkvision", 0));
+        f.extraCantrips = Math.max(0, CustomAssets.intVal(e, "cantrips", 0));
+        f.skills = CustomAssets.list(e, "skills");
+        f.saves = CustomAssets.list(e, "saves");
+        f.tools = CustomAssets.list(e, "tools");
+        f.languages = CustomAssets.list(e, "languages");
+        f.passiveResist = CustomAssets.list(e, "resist");
+        if (e.get("skillBonus") instanceof Map) {
+            Map<?, ?> sb = (Map<?, ?>) e.get("skillBonus");
+            String ab = CustomAssets.str(sb, "ability");
+            f.skillBonusAbility = Arrays.asList(ABILITIES).contains(ab) ? ab : "";
+            f.skillBonusSkills = CustomAssets.list(sb, "skills");
+        }
     }
     if (m.get("choice") instanceof Map) {
         Map<?, ?> e = (Map<?, ?>) m.get("choice");
         String k = CustomAssets.str(e, "kind");
+        if (C_DIVINE_ORDER.equals(k) || C_PRIMAL_ORDER.equals(k)) k = C_OPTIONS; // older name
         f.choiceKind = Arrays.asList(CHOICE_KINDS).contains(k) ? k : C_NONE;
+        if (e.get("items") instanceof List) {
+            for (Object o : (List<?>) e.get("items")) {
+                if (!(o instanceof Map)) continue;
+                Feature it = parse((Map<?, ?>) o);
+                if (!it.name.isEmpty()) {
+                    it.level = f.level;
+                    f.items.add(it);
+                }
+            }
+        }
         f.choiceCount = Amount.of(e.get("count"));
         if (f.choiceCount == null) f.choiceCount = Amount.fixed(1);
         f.choiceOptions = CustomAssets.list(e, "options");
@@ -581,366 +726,70 @@ static Feature parse(Map<?, ?> m) {
 }
 
 // ===============================================================
-// Built-in features (2024 PHB levels 1-2; Artificer from the 2024 Eberron rules)
+// A character's features
 // ===============================================================
-static final Map<String, List<Feature>> BUILTIN = new LinkedHashMap<>();
-
-// Fluent builder writing the same JSON a homebrew feature has
-private static final class B {
-    final Map<String, Object> m = new LinkedHashMap<>();
-    final String cls;
-
-    B(String cls, int level, String name, String desc) {
-        this.cls = cls;
-        m.put("level", level);
-        m.put("name", name);
-        m.put("description", desc);
-        m.put("activation", PASSIVE);
-    }
-
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> sub(String key) {
-        Object o = m.get(key);
-        if (!(o instanceof Map)) {
-            o = new LinkedHashMap<String, Object>();
-            m.put(key, o);
-        }
-        return (Map<String, Object>) o;
-    }
-
-    B act(String a) { m.put("activation", a); return this; }
-    B uses(Amount a, String recharge) { m.put("uses", a.toJson()); m.put("recharge", recharge); return this; }
-    B uses(int n, String recharge) { return uses(Amount.fixed(n), recharge); }
-    B share(String feature, int cost) { m.put("shareWith", feature); m.put("cost", cost); return this; }
-    B spendAny() { m.put("spendAny", true); return this; }
-    B target(String t, int range) { m.put("target", t); m.put("range", range); return this; }
-    B only(String... types) { m.put("onlyTypes", new ArrayList<Object>(Arrays.asList(types))); return this; }
-    B dc(String ability) { m.put("dcAbility", ability); return this; }
-    B heal(Dice d) { m.put("heal", d.toJson()); return this; }
-    B damage(Dice d, String type, String type2) { m.put("damage", d.toJson()); m.put("damageType", type); m.put("damageType2", type2); return this; }
-    B save(String ability, boolean half) { m.put("save", ability); m.put("halfOnSave", half); return this; }
-    B dur(String d) { sub("effect").put("duration", d); return this; }
-    B fx(String flag) { sub("effect").put(flag, true); return this; }
-    B fxList(String key, String... v) { sub("effect").put(key, new ArrayList<Object>(Arrays.asList(v))); return this; }
-    B fxAmount(String key, Amount a) { sub("effect").put(key, a.toJson()); return this; }
-    B fxDice(String key, Dice d) { sub("effect").put(key, d.toJson()); return this; }
-    B fxInt(String key, int v) { sub("effect").put(key, v); return this; }
-    B eco(String flag) { sub("economy").put(flag, true); return this; }
-    B ecoList(String key, String... v) { sub("economy").put(key, new ArrayList<Object>(Arrays.asList(v))); return this; }
-    B ecoVal(String key, Object v) { sub("economy").put(key, v); return this; }
-    B onHit(Dice d, boolean finesseOrRanged, boolean needsAdvantage) {
-        Map<String, Object> h = sub("onHit");
-        h.put("dice", d.toJson());
-        h.put("finesseOrRanged", finesseOrRanged);
-        h.put("needsAdvantage", needsAdvantage);
-        return this;
-    }
-    B pas(String key, Object v) { sub("passive").put(key, v instanceof Amount ? ((Amount) v).toJson() : v); return this; }
-    B pasList(String key, String... v) { sub("passive").put(key, new ArrayList<Object>(Arrays.asList(v))); return this; }
-    B choice(String kind, Amount count, String... options) {
-        Map<String, Object> c = sub("choice");
-        c.put("kind", kind);
-        c.put("count", count.toJson());
-        if (options.length > 0) c.put("options", new ArrayList<Object>(Arrays.asList(options)));
-        return this;
-    }
-    // creature form limits: max CR per class level (CR text), Fly Speed allowed from `flyFrom`, creature types
-    B forms(Amount maxCrIndex, int flyFrom, String... types) {
-        Map<String, Object> c = sub("choice");
-        c.put("maxCr", maxCrIndex.toJson());
-        c.put("flyFrom", flyFrom);
-        c.put("formTypes", new ArrayList<Object>(Arrays.asList(types)));
-        return this;
-    }
-
-    void add() {
-        BUILTIN.computeIfAbsent(cls, k -> new ArrayList<>()).add(parse(m));
-    }
-}
-
-private static B f(String cls, int level, String name, String desc) {
-    return new B(cls, level, name, desc);
-}
-
-private static void spellcasting(String cls, int level, String ability, String extra) {
-    f(cls, level, "Spellcasting", "You cast spells from the " + cls + " spell list using " + ability
-            + ". Your spells, slots and save DC are on the Spells tab." + (extra.isEmpty() ? "" : " " + extra)).add();
-}
-
-private static void weaponMastery(String cls, Amount count, String limit) {
-    String n = A_FIXED.equals(count.kind) ? String.valueOf(count.value) : count.table[0] + " (more at higher levels)";
-    f(cls, 1, "Weapon Mastery", "You can use the mastery properties of " + n + " kinds of weapons" + limit
-            + " you're proficient with. Pick them in the Weapon Mastery card; you can change one each Long Rest.")
-            .pas("weaponMastery", count).add();
-}
-
-static {
-    // ---------------- Artificer ----------------
-    spellcasting("Artificer", 1, "Intelligence", "You use tools as your spellcasting focus.");
-    f("Artificer", 1, "Tinker's Magic", "As a Magic action while holding Tinker's Tools, you create one item from the Tinker's Magic list "
-            + "(Ball Bearings, Basket, Bedroll, Bell, Blanket, Block and Tackle, Bucket, Caltrops, Candle, Crowbar, Flask, Jug, Lamp, Net, Oil, "
-            + "Paper, Parchment, Pole, Pouch, Rope, Sack, Shovel, Spikes, String, Tinderbox, Torch, Vial) in an unoccupied space within 5 feet. "
-            + "It lasts until you finish a Long Rest.")
-            .act(MAGIC).uses(mod("INT"), R_LONG).add();
-    f("Artificer", 2, "Replicate Magic Item", "You know plans for magic items you can make with Tinker's Tools during a Long Rest. "
-            + "You know four plans at level 2 and can have two of the items at once.").add();
-
-    // ---------------- Barbarian ----------------
-    f("Barbarian", 1, "Rage", "As a Bonus Action, enter a Rage if you aren't wearing Heavy armor. While it lasts you have Resistance to "
-            + "Bludgeoning, Piercing and Slashing damage, a bonus to damage on attacks using Strength, and Advantage on Strength checks and "
-            + "saving throws, but you can't cast spells or maintain Concentration. It lasts until the end of your next turn and ends early if "
-            + "you're Incapacitated; it's extended each turn you make an attack roll against an enemy or force an enemy to make a saving throw "
-            + "(or spend a Bonus Action to extend it), for up to 10 minutes.")
-            .act(BONUS).uses(steps(2, 1, 3, 3, 4, 6, 5, 12, 6, 17), R_SHORT_ONE).target(T_SELF, 0)
-            .dur(D_END_NEXT).fx("sustain").fx("endOnIncap").fx("noSpells").fx("advStr")
-            .fxList("resist", "Bludgeoning", "Piercing", "Slashing").fxAmount("meleeDamage", steps(2, 1, 3, 9, 4, 16)).add();
-    f("Barbarian", 1, "Unarmored Defense", "While you aren't wearing armor, your base Armor Class equals 10 + your Dexterity and Constitution "
-            + "modifiers. You can use a Shield and still gain this benefit.")
-            .pas("unarmoredAc", "CON").pas("unarmoredShield", true).add();
-    weaponMastery("Barbarian", steps(2, 1, 3, 4, 4, 10), " (Simple or Martial Melee weapons)");
-    f("Barbarian", 2, "Danger Sense", "You have Advantage on Dexterity saving throws unless you have the Incapacitated condition.")
-            .pasList("advSaves", "DEX").add();
-    f("Barbarian", 2, "Reckless Attack", "When you make your first attack roll on your turn, you can attack recklessly: you have Advantage "
-            + "on attack rolls using Strength until the start of your next turn, but attack rolls against you have Advantage during that time.")
-            .act(FREE).target(T_SELF, 0).eco("beforeAttack").dur(D_START).fx("recklessAtk").fx("advAgainst").add();
-
-    // ---------------- Bard ----------------
-    f("Bard", 1, "Bardic Inspiration", "As a Bonus Action, inspire another creature within 60 feet who can see or hear you. Once within the "
-            + "next hour, when it fails a D20 Test (attack roll, saving throw or ability check), it can roll the Bardic Inspiration die and add "
-            + "the number rolled, possibly turning the failure into a success. The die is a d6, becoming a d8 at level 5, d10 at 10 and d12 at 15.")
-            .act(BONUS).uses(mod("CHA"), R_LONG).target(T_OTHER_ALLY, 60).dur(D_HOUR)
-            .fxDice("inspiration", diceTable(1, steps(6, 1, 8, 5, 10, 10, 12, 15))).add();
-    spellcasting("Bard", 1, "Charisma", "You can use a Musical Instrument as your spellcasting focus.");
-    f("Bard", 2, "Expertise", "Choose two of your skill proficiencies. Your Proficiency Bonus is doubled for any ability check you make with them.")
-            .choice(C_EXPERTISE, Amount.fixed(2)).add();
-    f("Bard", 2, "Jack of All Trades", "You can add half your Proficiency Bonus (round down) to any ability check you make that uses a skill "
-            + "proficiency you lack and that doesn't otherwise use your Proficiency Bonus.")
-            .pas("jackOfAllTrades", true).add();
-
-    // ---------------- Cleric ----------------
-    spellcasting("Cleric", 1, "Wisdom", "You can use a Holy Symbol as your spellcasting focus.");
-    f("Cleric", 1, "Divine Order", "You dedicate yourself to one of these sacred roles: Protector (Martial weapons and Heavy armor training) "
-            + "or Thaumaturge (an extra Cleric cantrip, and your Wisdom modifier added to Arcana and Religion checks).")
-            .choice(C_DIVINE_ORDER, Amount.fixed(1)).add();
-    f("Cleric", 2, "Channel Divinity", "You can channel divine energy for magical effects: Divine Spark and Turn Undead. You can use it twice; "
-            + "you regain one use on a Short Rest and all uses on a Long Rest. You gain more uses at levels 6 and 18.")
-            .uses(steps(2, 1, 3, 6, 4, 18), R_SHORT_ONE).add();
-    f("Cleric", 2, "Divine Spark", "As a Magic action, point your Holy Symbol at another creature you can see within 30 feet. Roll 1d8 and add "
-            + "your Wisdom modifier: restore that many Hit Points, or force it to make a Constitution saving throw, taking that much Necrotic or "
-            + "Radiant damage on a failure and half as much on a success. The dice increase to 2d8 at level 7, 3d8 at 13 and 4d8 at 18. "
-            + "Uses Channel Divinity.")
-            .act(MAGIC).share("Channel Divinity", 1).target(T_ANY, 30).dc("WIS")
-            .heal(diceTable(steps(1, 1, 2, 7, 3, 13, 4, 18), Amount.fixed(8)).ability("WIS"))
-            .damage(diceTable(steps(1, 1, 2, 7, 3, 13, 4, 18), Amount.fixed(8)).ability("WIS"), "Radiant", "Necrotic").save("CON", true).add();
-    f("Cleric", 2, "Turn Undead", "As a Magic action, present your Holy Symbol: each Undead of your choice within 30 feet must succeed on a "
-            + "Wisdom saving throw or have the Frightened and Incapacitated conditions for 1 minute. It ends early if the creature takes any "
-            + "damage. While turned it tries to move as far from you as it can. Uses Channel Divinity.")
-            .act(MAGIC).share("Channel Divinity", 1).target(T_ENEMIES, 30).only("Undead").dc("WIS").save("WIS", false)
-            .dur(D_MINUTE).fxList("conds", "Frightened", "Incapacitated").fx("endOnDamage").add();
-
-    // ---------------- Druid ----------------
-    spellcasting("Druid", 1, "Wisdom", "You can use a Druidic Focus as your spellcasting focus.");
-    f("Druid", 1, "Druidic", "You know Druidic, the secret language of druids, and you always have Speak with Animals prepared.").add();
-    f("Druid", 1, "Primal Order", "You dedicate yourself to one of these sacred roles: Magician (an extra Druid cantrip, and your Wisdom "
-            + "modifier added to Arcana and Nature checks) or Warden (Martial weapons and Medium armor training).")
-            .choice(C_PRIMAL_ORDER, Amount.fixed(1)).add();
-    f("Druid", 2, "Wild Shape", "As a Bonus Action, shape-shift into a Beast form you know for hours equal to half your Druid level. "
-            + "You know four forms at level 2 (CR 1/4 or lower, no Fly Speed), six at level 4 (CR 1/2) and eight at level 8 (CR 1, Fly Speed "
-            + "allowed); change one when you finish a Long Rest. In the form you use the beast's size, Speed, AC, attacks and Strength, "
-            + "Dexterity and Constitution, but keep your Hit Points, Hit Dice, Intelligence, Wisdom, Charisma, class features, and skill and "
-            + "save proficiencies (using the better bonus). You gain Temporary Hit Points equal to your Druid level and can't cast spells. "
-            + "It ends early if you're Incapacitated, use Wild Shape again, or leave the form as a Bonus Action.")
-            .act(BONUS).uses(steps(2, 1, 3, 6, 4, 17), R_SHORT_ONE).target(T_SELF, 0).dur(D_HOUR).fx("shape").fx("endOnIncap")
-            .fxDice("tempHp", levelDice())
-            .choice(C_FORM, steps(4, 1, 6, 4, 8, 8)).forms(steps(crIndex("1/4"), 1, crIndex("1/2"), 4, crIndex("1"), 8), 8, "Beast").add();
-    f("Druid", 2, "Wild Companion", "As a Magic action, expend a spell slot or a use of Wild Shape to cast Find Familiar without Material "
-            + "components. The familiar is a Fey and disappears when you finish a Long Rest.")
-            .act(MAGIC).share("Wild Shape", 1).add();
-
-    // ---------------- Fighter ----------------
-    f("Fighter", 1, "Fighting Style", "You gain a Fighting Style feat of your choice. Its benefits are applied to your attacks and AC.")
-            .choice(C_STYLE, Amount.fixed(1), "Archery", "Blind Fighting", "Defense", "Dueling", "Great Weapon Fighting", "Interception",
-                    "Protection", "Thrown Weapon Fighting", "Two-Weapon Fighting", "Unarmed Fighting").add();
-    f("Fighter", 1, "Second Wind", "As a Bonus Action, regain Hit Points equal to 1d10 + your Fighter level. You can use it twice; you regain "
-            + "one use on a Short Rest and all uses on a Long Rest (more uses at levels 4 and 10).")
-            .act(BONUS).uses(steps(2, 1, 3, 4, 4, 10), R_SHORT_ONE).target(T_SELF, 0).heal(levelDice().count(1, 10)).add();
-    weaponMastery("Fighter", steps(3, 1, 4, 4, 5, 10, 6, 16), "");
-    f("Fighter", 2, "Action Surge", "On your turn, you can take one additional action, except the Magic action. Once used, you can't do so "
-            + "again until you finish a Short or Long Rest (two uses at level 17, but only one per turn). In Combat it gives your action back "
-            + "after you've used it.")
-            .act(FREE).uses(steps(1, 1, 2, 17), R_SHORT).target(T_SELF, 0).eco("extraAction").add();
-    f("Fighter", 2, "Tactical Mind", "When you fail an ability check, you can expend a use of Second Wind to roll 1d10 and add it to the "
-            + "check, possibly turning it into a success. If it still fails, the use isn't expended. Offered on failed checks in Combat.")
-            .act(FAILED_CHECK).share("Second Wind", 1).fxDice("inspiration", dice(1, 10)).add();
-
-    // ---------------- Monk ----------------
-    f("Monk", 1, "Martial Arts", "While you're unarmored and not wielding a Shield, your Unarmed Strikes and Monk weapons (Simple Melee "
-            + "weapons and Martial Melee weapons with the Light property) can use Dexterity instead of Strength and roll your Martial Arts die "
-            + "(d6, d8 at 5, d10 at 11, d12 at 17) in place of their normal damage. When you take the Attack action, you can make one Unarmed "
-            + "Strike as a Bonus Action (see Bonus Unarmed Strike).")
-            .pas("martialArts", steps(6, 1, 8, 5, 10, 11, 12, 17)).add();
-    f("Monk", 1, "Bonus Unarmed Strike", "Martial Arts: when you take the Attack action on your turn, you can make one Unarmed Strike as a Bonus Action.")
-            .act(BONUS).target(T_SELF, 0).ecoVal("strikes", 1).eco("needsAttack").add();
-    f("Monk", 1, "Unarmored Defense", "While you aren't wearing armor or wielding a Shield, your base Armor Class equals 10 + your Dexterity "
-            + "and Wisdom modifiers.")
-            .pas("unarmoredAc", "WIS").add();
-    f("Monk", 2, "Monk's Focus", "You have Focus Points equal to your Monk level, spent on Flurry of Blows, Patient Defense and Step of the "
-            + "Wind. You regain all of them when you finish a Short or Long Rest.")
-            .uses(kind(A_LEVEL), R_SHORT).add();
-    f("Monk", 2, "Flurry of Blows", "Expend 1 Focus Point to make two Unarmed Strikes as a Bonus Action.")
-            .act(BONUS).share("Monk's Focus", 1).target(T_SELF, 0).ecoVal("strikes", 2).add();
-    f("Monk", 2, "Patient Defense", "You can take the Disengage action as a Bonus Action. (Spend 1 Focus Point to also Dodge: see Patient Defense (Focus).)")
-            .pasList("bonusActions", "Disengage").add();
-    f("Monk", 2, "Patient Defense (Focus)", "Expend 1 Focus Point to take both the Disengage and the Dodge actions as a Bonus Action.")
-            .act(BONUS).share("Monk's Focus", 1).target(T_SELF, 0).ecoList("actions", "Disengage", "Dodge").add();
-    f("Monk", 2, "Step of the Wind", "You can take the Dash action as a Bonus Action. (Spend 1 Focus Point to also Disengage: see Step of the Wind (Focus).)")
-            .pasList("bonusActions", "Dash").add();
-    f("Monk", 2, "Step of the Wind (Focus)", "Expend 1 Focus Point to take both the Disengage and the Dash actions as a Bonus Action, and "
-            + "your jump distance is doubled for the turn.")
-            .act(BONUS).share("Monk's Focus", 1).target(T_SELF, 0).ecoList("actions", "Dash", "Disengage").add();
-    f("Monk", 2, "Unarmored Movement", "Your Speed increases while you aren't wearing armor or wielding a Shield: +10 feet, rising to +15 at "
-            + "level 6, +20 at 10, +25 at 14 and +30 at 18.")
-            .pas("unarmoredSpeed", steps(10, 1, 15, 6, 20, 10, 25, 14, 30, 18)).add();
-    f("Monk", 2, "Uncanny Metabolism", "When you roll Initiative, you can regain all expended Focus Points and Hit Points equal to a roll of "
-            + "your Martial Arts die + your Monk level. Once per Long Rest. In Combat it's offered during the first round.")
-            .act(INITIATIVE).uses(1, R_LONG).target(T_SELF, 0).ecoVal("restore", RS_POOL).ecoVal("restorePool", "Monk's Focus")
-            .heal(levelDice().die(steps(6, 1, 8, 5, 10, 11, 12, 17))).add();
-
-    // ---------------- Paladin ----------------
-    f("Paladin", 1, "Lay on Hands", "Your blessed touch heals. You have a pool of healing equal to 5 × your Paladin level, restored on a Long "
-            + "Rest. As a Bonus Action, touch a creature (or yourself) and spend any number of points to restore that many Hit Points; you can "
-            + "also spend 5 points to remove the Poisoned condition.")
-            .act(BONUS).uses(levelTimes(5), R_LONG).spendAny().target(T_ALLY, 5).heal(dice(0, 6))
-            .ecoList("removeConds", "Poisoned").ecoVal("removeCost", 5).add();
-    spellcasting("Paladin", 1, "Charisma", "You can use a Holy Symbol as your spellcasting focus.");
-    weaponMastery("Paladin", Amount.fixed(2), "");
-    f("Paladin", 2, "Fighting Style", "You gain a Fighting Style feat of your choice, or Blessed Warrior (two Cleric cantrips).")
-            .choice(C_STYLE, Amount.fixed(1), "Archery", "Blind Fighting", "Defense", "Dueling", "Great Weapon Fighting",
-                    "Interception", "Protection", "Thrown Weapon Fighting", "Two-Weapon Fighting", "Unarmed Fighting", "Blessed Warrior").add();
-    f("Paladin", 2, "Paladin's Smite", "You always have Divine Smite prepared, and you can cast it once per Long Rest without expending a "
-            + "spell slot. Ready it from the Magic picker or cast it from the attack roll after a hit.").add();
-
-    // ---------------- Ranger ----------------
-    spellcasting("Ranger", 1, "Wisdom", "You can use a Druidic Focus as your spellcasting focus.");
-    f("Ranger", 1, "Favored Enemy", "You always have Hunter's Mark prepared, and you can cast it twice per Long Rest without a spell slot "
-            + "(more at higher levels). Combat tracks those free casts.").add();
-    weaponMastery("Ranger", Amount.fixed(2), "");
-    f("Ranger", 2, "Deft Explorer", "Expertise: choose one of your skill proficiencies; your Proficiency Bonus is doubled for checks with it.")
-            .choice(C_EXPERTISE, Amount.fixed(1)).add();
-    f("Ranger", 2, "Deft Explorer: Languages", "You know two languages of your choice.")
-            .choice(C_LANGUAGE, Amount.fixed(2)).add();
-    f("Ranger", 2, "Fighting Style", "You gain a Fighting Style feat of your choice, or Druidic Warrior (two Druid cantrips).")
-            .choice(C_STYLE, Amount.fixed(1), "Archery", "Blind Fighting", "Defense", "Dueling", "Great Weapon Fighting",
-                    "Interception", "Protection", "Thrown Weapon Fighting", "Two-Weapon Fighting", "Unarmed Fighting", "Druidic Warrior").add();
-
-    // ---------------- Rogue ----------------
-    f("Rogue", 1, "Expertise", "Choose two of your skill proficiencies (Sleight of Hand and Stealth are popular). Your Proficiency Bonus is "
-            + "doubled for any ability check you make with them.")
-            .choice(C_EXPERTISE, Amount.fixed(2)).add();
-    f("Rogue", 1, "Sneak Attack", "Once per turn, you can deal extra damage to one creature you hit with an attack roll if you have Advantage "
-            + "on the roll and the attack uses a Finesse or Ranged weapon. You don't need Advantage if an ally is within 5 feet of the target, "
-            + "isn't Incapacitated, and you don't have Disadvantage. The extra damage is 1d6 per two Rogue levels (round up). "
-            + "Combat adds it to qualifying hits automatically.")
-            .act(ON_HIT).onHit(diceTable(kind(A_HALF), Amount.fixed(6)), true, true).add();
-    f("Rogue", 1, "Thieves' Cant", "You know Thieves' Cant and one other language of your choice.")
-            .choice(C_LANGUAGE, Amount.fixed(1)).add();
-    weaponMastery("Rogue", Amount.fixed(2), " (weapons with Finesse or Light)");
-    f("Rogue", 2, "Cunning Action", "On your turn, you can take one of these actions as a Bonus Action: Dash, Disengage or Hide.")
-            .pasList("bonusActions", "Dash", "Disengage", "Hide").add();
-
-    // ---------------- Sorcerer ----------------
-    spellcasting("Sorcerer", 1, "Charisma", "You can use an Arcane Focus as your spellcasting focus.");
-    f("Sorcerer", 1, "Innate Sorcery", "As a Bonus Action, unleash your innate magic for 1 minute: the spell save DC of your Sorcerer spells "
-            + "increases by 1, and you have Advantage on the attack rolls of Sorcerer spells you cast. Twice per Long Rest.")
-            .act(BONUS).uses(2, R_LONG).target(T_SELF, 0).dur(D_MINUTE).fxInt("dcBonus", 1).fx("advSpellAtk").add();
-    f("Sorcerer", 2, "Font of Magic", "You have Sorcery Points equal to your Sorcerer level, regained on a Long Rest. Spend them on Metamagic, "
-            + "or convert between them and spell slots (see Create Spell Slot and Convert Spell Slot).")
-            .uses(kind(A_LEVEL), R_LONG).add();
-    f("Sorcerer", 2, "Font of Magic: Create Spell Slot", "As a Bonus Action, spend Sorcery Points to create a spell slot: 2 points for a level 1 "
-            + "slot, 3 for level 2, 5 for level 3, 6 for level 4, 7 for level 5 (your Sorcerer level must be at least that). It vanishes on a Long Rest.")
-            .act(BONUS).share("Font of Magic", 0).ecoVal("restore", RS_CREATE).ecoVal("restorePool", "Font of Magic").add();
-    f("Sorcerer", 2, "Font of Magic: Convert Spell Slot", "Without an action on your turn, expend a spell slot to gain Sorcery Points equal to its level.")
-            .act(FREE).share("Font of Magic", 0).ecoVal("restore", RS_CONVERT).ecoVal("restorePool", "Font of Magic").add();
-    f("Sorcerer", 2, "Metamagic", "You gain two Metamagic options, fueled by Sorcery Points, to alter your spells as you cast them. "
-            + "Using one in Combat spends its points; apply its effect to the spell you cast.")
-            .act(FREE).share("Font of Magic", 1).choice(C_METAMAGIC, Amount.fixed(2)).add();
-
-    // ---------------- Warlock ----------------
-    f("Warlock", 1, "Eldritch Invocations", "You gain one Eldritch Invocation of your choice (three at level 2, more later). "
-            + "Click a pick for its rules.")
-            .choice(C_INVOCATION, steps(1, 1, 3, 2, 5, 5, 6, 7, 7, 9, 8, 12, 9, 15, 10, 18)).add();
-    f("Warlock", 1, "Pact Magic", "You cast Warlock spells using Charisma. Your Pact Magic slots are all the same level and come back on a "
-            + "Short or Long Rest. Your slots are on the Spells tab.").add();
-    f("Warlock", 2, "Magical Cunning", "You can perform an esoteric rite for 1 minute. At the end of it, you regain expended Pact Magic spell "
-            + "slots but no more than half your maximum (round up). Once per Long Rest. Use it from this card.")
-            .act(REST).uses(1, R_LONG).ecoVal("restore", RS_PACT).add();
-
-    // ---------------- Wizard ----------------
-    spellcasting("Wizard", 1, "Intelligence", "Your spellbook holds the spells you know; you prepare from it after a Long Rest.");
-    f("Wizard", 1, "Ritual Adept", "You can cast any spell as a Ritual if it has the Ritual tag and it's in your spellbook. You needn't have it prepared.").add();
-    f("Wizard", 1, "Arcane Recovery", "When you finish a Short Rest, you can choose expended spell slots to recover with a combined level no "
-            + "more than half your Wizard level (round up), and none of level 6 or higher. Once per Long Rest. Use it from this card.")
-            .act(REST).uses(1, R_LONG).ecoVal("restore", RS_SLOTS).add();
-    f("Wizard", 2, "Scholar", "Choose one of these skills you're proficient in: Arcana, History, Investigation, Medicine, Nature or Religion. "
-            + "You have Expertise in it.")
-            .choice(C_EXPERTISE, Amount.fixed(1), "Arcana", "History", "Investigation", "Medicine", "Nature", "Religion").add();
-}
-
 static int crIndex(String cr) {
     return Math.max(0, Arrays.asList(CustomAssets.CHALLENGE_RATINGS).indexOf(cr));
 }
 
-// Dice whose count / die come from amounts
-private static Dice diceTable(Amount count, Amount die) {
-    Dice d = new Dice();
-    d.count = count;
-    d.die = die;
-    return d;
-}
-
-private static Dice diceTable(int count, Amount die) {
-    return diceTable(Amount.fixed(count), die);
-}
-
-// "class level" with no dice (Wild Shape temp HP); chain .count() / .die() to add dice
-private static Dice levelDice() {
-    Dice d = new Dice();
-    d.count = Amount.fixed(0);
-    d.addLevel = true;
-    return d;
-}
-
-// ===============================================================
-// A character's features
-// ===============================================================
 static final class Active {
     Feature f;
     String cls = "", source = "";   // class the feature belongs to; "Barbarian 1" / "Path of the Tide 3"
+    String subclass = "";           // the subclass it comes from ("" = the class itself)
     int clsLevel = 1;
     boolean homebrew;
+    Active parent;                  // an option picked on an Options feature: that feature
 
     String key() { return cls + ":" + f.name; }
 }
 
-// Built-in features of a class (empty for homebrew classes or classes without data)
-static List<Feature> builtin(String cls) {
-    List<Feature> l = BUILTIN.get(cls);
-    return l == null ? Collections.emptyList() : l;
+// Parsed features of each class / subclass asset, cached until the rules are re-applied (CustomAssets.applyToRuntime)
+private static final IdentityHashMap<Object, List<Feature>> PARSED = new IdentityHashMap<>();
+
+static void clearCache() {
+    synchronized (PARSED) {
+        PARSED.clear();
+    }
 }
 
-// Features from a homebrew class / subclass asset's "features" entries
+// Features of a class or subclass asset (official or homebrew), sorted by level
 static List<Feature> fromAsset(Map<String, Object> asset) {
+    if (asset == null) return Collections.emptyList();
+    synchronized (PARSED) {
+        List<Feature> c = PARSED.get(asset);
+        if (c != null) return c;
+    }
     List<Feature> out = new ArrayList<>();
-    if (asset == null) return out;
+    for (Map<String, Object> e : CustomAssets.entries(asset, "resources")) {
+        Feature f = resource(e);
+        if (!f.name.isEmpty()) out.add(f);
+    }
     for (Map<String, Object> e : CustomAssets.entries(asset, "features")) {
         Feature f = parse(e);
         if (!f.name.isEmpty()) out.add(f);
     }
     out.sort(Comparator.comparingInt(x -> x.level));
-    return out;
+    List<Feature> ro = Collections.unmodifiableList(out);
+    synchronized (PARSED) {
+        PARSED.put(asset, ro);
+    }
+    return ro;
 }
 
-// Every feature the character has right now, in class order (primary first), then level
+// Features of a class by name (the effective class: a homebrew class of that name replaces the official one)
+static List<Feature> ofClass(String cls) {
+    return fromAsset(ClassData.get(cls));
+}
+
+// The items an Options choice offers (older features without items borrow the official feature of the same name)
+static List<Feature> optionItems(Feature f) {
+    if (!f.items.isEmpty()) return f.items;
+    Feature off = ClassData.officialFeature(f.name);
+    return off != null ? off.items : Collections.<Feature>emptyList();
+}
+
+// Every feature the character has right now, in class order (primary first), then level. Options picked on an Options
+// feature follow it as features of their own, so their parts (training, bonuses, spell lists...) apply like any other.
 static List<Active> active(Map<?, ?> rec) {
     List<Active> out = new ArrayList<>();
     if (rec == null) return out;
@@ -948,34 +797,48 @@ static List<Active> active(Map<?, ?> rec) {
     for (Map.Entry<String, Integer> en : CharacterStorage.recClassLevels(rec).entrySet()) {
         String cls = en.getKey();
         int lv = en.getValue();
-        Map<String, Object> ca = CustomAssets.classAsset(cls);
-        List<Feature> base = ca != null ? fromAsset(ca) : builtin(cls);
-        for (Feature f : base) {
-            if (f.level > lv) continue;
-            Active a = new Active();
-            a.f = f;
-            a.cls = cls;
-            a.clsLevel = lv;
-            a.homebrew = ca != null;
-            a.source = cls + " " + f.level;
-            out.add(a);
+        Map<String, Object> ca = ClassData.get(cls);
+        boolean hb = ca != null && !ClassData.isOfficial(ca);
+        for (Feature f : fromAsset(ca)) {
+            if (f.level <= lv) addActive(out, rec, f, cls, lv, hb, cls + " " + f.level, "");
         }
         String subName = subs.get(cls);
-        Map<String, Object> sa = subName == null ? null : CustomAssets.subclassAsset(cls, subName);
+        Map<String, Object> sa = subName == null ? null : ClassData.subclass(cls, subName);
         if (sa != null) {
+            boolean shb = hb || !ClassData.isOfficial(sa);
             for (Feature f : fromAsset(sa)) {
-                if (f.level > lv) continue;
-                Active a = new Active();
-                a.f = f;
-                a.cls = cls;
-                a.clsLevel = lv;
-                a.homebrew = true;
-                a.source = subName + " " + f.level;
-                out.add(a);
+                if (f.level <= lv) addActive(out, rec, f, cls, lv, shb, subName + " " + f.level, subName);
             }
         }
     }
     return out;
+}
+
+private static void addActive(List<Active> out, Map<?, ?> rec, Feature f, String cls, int lv, boolean hb, String source, String sub) {
+    Active a = new Active();
+    a.f = f;
+    a.cls = cls;
+    a.clsLevel = lv;
+    a.homebrew = hb;
+    a.source = source;
+    a.subclass = sub;
+    out.add(a);
+    if (!C_OPTIONS.equals(f.choiceKind)) return;
+    List<Feature> items = optionItems(f);
+    for (String pick : choices(rec, a)) {
+        for (Feature it : items) {
+            if (!it.name.equalsIgnoreCase(pick)) continue;
+            Active o = new Active();
+            o.f = it;
+            o.cls = cls;
+            o.clsLevel = lv;
+            o.homebrew = hb;
+            o.source = f.name + " · " + source;
+            o.subclass = sub;
+            o.parent = a;
+            out.add(o);
+        }
+    }
 }
 
 static Active find(List<Active> all, String cls, String name) {
@@ -1033,8 +896,7 @@ static void rest(Map<String, Object> rec, boolean longRest) {
         for (Active a : all) if (a.key().equals(en.getKey())) owner = a;
         int used = en.getValue();
         if (longRest || owner == null) used = 0;
-        else if (R_SHORT.equals(owner.f.recharge)) used = 0;
-        else if (R_SHORT_ONE.equals(owner.f.recharge)) used = Math.max(0, used - 1);
+        else used -= regained(owner, false, used, rec);
         if (used > 0) m.put(en.getKey(), used);
     }
     rec.put("featureUses", m);
@@ -1045,13 +907,49 @@ static void rest(Map<String, Object> rec, boolean longRest) {
     }
 }
 
+// Uses a pool owner gets back on a rest, from its Replenish rules (a Long Rest brings everything back)
+static int regained(Active owner, boolean longRest, int used, Map<?, ?> rec) {
+    List<FeatureSchema.Rule> rules = owner.f.replenish;
+    if (rules.isEmpty()) rules = FeatureSchema.rules(FeatureSchema.rechargeRules(owner.f.recharge));
+    return FeatureSchema.regained(rules, longRest, used, rec, owner.clsLevel);
+}
+
+// Older saves keyed a pool by the feature that owned it ("Fighter:Combat Superiority"); a Class Resource that lists that
+// name under "formerly" owns it now ("Fighter:Superiority Dice"). Moves spent uses over; true if anything changed.
+static boolean migrateUses(Map<String, Object> rec) {
+    Map<String, Integer> used = usedMap(rec);
+    if (used.isEmpty()) return false;
+    List<Active> all = active(rec);
+    Map<String, Object> out = new LinkedHashMap<>();
+    boolean changed = false;
+    for (Map.Entry<String, Integer> en : used.entrySet()) {
+        String key = en.getKey();
+        boolean owned = false;
+        for (Active a : all) if (a.key().equals(key) && a.f.uses != null) owned = true;
+        if (!owned) {
+            for (Active a : all) {
+                if (!K_RESOURCE.equals(a.f.kind)) continue;
+                for (String old : CustomAssets.list(a.f.json, "formerly")) {
+                    if ((a.cls + ":" + old).equals(key)) {
+                        key = a.key();
+                        changed = true;
+                    }
+                }
+            }
+        }
+        out.put(key, en.getValue());
+    }
+    if (changed) rec.put("featureUses", out);
+    return changed;
+}
+
 // ---------------- choices ----------------
 static List<String> choices(Map<?, ?> rec, Active a) {
     Object v = rec.get("featureChoices");
     if (v instanceof Map && ((Map<?, ?>) v).get(a.key()) instanceof List) return CustomAssets.list((Map<?, ?>) v, a.key());
-    // Built-in classes: the level-1 wizard decision of the same name ("Divine Order?", "Fighting Style?", "Eldritch Invocation?")
+    // Level-1 choices made in the creation wizard ("Divine Order?", "Fighting Style?", "Eldritch Invocations?")
     List<DecisionItem> decisions = GameData.CLASS_DECISIONS.get(a.cls);
-    if (decisions != null && !a.homebrew) {
+    if (decisions != null && a.parent == null && a.subclass.isEmpty()) {
         Map<String, List<String>> picks = CharacterStorage.recChoicesMap(rec);
         for (DecisionItem item : decisions) {
             if (!"CHOICE".equals(item.type)) continue;
@@ -1081,6 +979,11 @@ static int choiceCount(Map<?, ?> rec, Active a) {
 
 // Options the feature offers this character (its own subset of the kind's list, if it has one)
 static List<String> choiceOptions(Map<?, ?> rec, Active a) {
+    if (C_OPTIONS.equals(a.f.choiceKind)) {
+        List<String> out = new ArrayList<>();
+        for (Feature it : optionItems(a.f)) out.add(it.name);
+        return out;
+    }
     List<String> base = optionsFor(a.f.choiceKind, rec);
     if (C_FORM.equals(a.f.choiceKind)) { // creature type, max CR and Fly Speed limits at this class level
         List<String> fit = new ArrayList<>();
@@ -1135,7 +1038,7 @@ static boolean jackOfAllTrades(Map<?, ?> rec) {
 }
 
 // Ability check bonus for a skill: modifier + PB (proficient) or 2 × PB (Expertise) or PB / 2 (Jack of All Trades),
-// plus Thaumaturge / Magician's Wisdom modifier on Arcana and Religion / Nature
+// plus any feature's "+ ability modifier to these skills" part (Thaumaturge, Magician...)
 static int skillBonus(Map<?, ?> rec, String skill) {
     String ability = GameData.SKILL_ABILITY.getOrDefault(skill, "WIS");
     Map<String, Integer> stats = CharacterStorage.recStatsMap(rec);
@@ -1149,21 +1052,89 @@ static int skillBonus(Map<?, ?> rec, String skill) {
     return total;
 }
 
-// Thaumaturge (Arcana, Religion) / Magician (Arcana, Nature): + Wisdom modifier (min +1)
+// Features that add an ability modifier (min +1) to checks with a skill; the best one counts
 static int orderSkillBonus(Map<?, ?> rec, String skill) {
-    Set<String> orders = new HashSet<>(picksOfKind(rec, C_DIVINE_ORDER));
-    orders.addAll(picksOfKind(rec, C_PRIMAL_ORDER));
-    boolean t = orders.contains("Thaumaturge") && ("Arcana".equals(skill) || "Religion".equals(skill));
-    boolean m = orders.contains("Magician") && ("Arcana".equals(skill) || "Nature".equals(skill));
-    if (!t && !m) return 0;
-    return Math.max(1, GameData.abilityModifier(CharacterStorage.recStatsMap(rec).getOrDefault("WIS", 10)));
+    int best = 0;
+    for (Active a : active(rec)) {
+        if (a.f.skillBonusAbility.isEmpty() || !a.f.skillBonusSkills.contains(skill)) continue;
+        best = Math.max(best, Math.max(1, GameData.abilityModifier(CharacterStorage.recStatsMap(rec).getOrDefault(a.f.skillBonusAbility, 10))));
+    }
+    return best;
 }
 
 static String orderSkillSource(Map<?, ?> rec, String skill) {
-    if (orderSkillBonus(rec, skill) == 0) return "";
-    Set<String> orders = new HashSet<>(picksOfKind(rec, C_DIVINE_ORDER));
-    orders.addAll(picksOfKind(rec, C_PRIMAL_ORDER));
-    return orders.contains("Thaumaturge") && !"Nature".equals(skill) ? "Thaumaturge (Divine Order)" : "Magician (Primal Order)";
+    for (Active a : active(rec)) {
+        if (!a.f.skillBonusAbility.isEmpty() && a.f.skillBonusSkills.contains(skill)) {
+            return a.f.name + (a.parent != null ? " (" + a.parent.f.name + ")" : "") + ": + " + a.f.skillBonusAbility + " modifier";
+        }
+    }
+    return "";
+}
+
+// ---- always-on proficiencies and senses from features ----
+static Map<String, String> savingThrowSources(Map<?, ?> rec) {
+    Map<String, String> out = new LinkedHashMap<>();
+    for (Active a : active(rec)) for (String s : a.f.saves) out.putIfAbsent(s, a.f.name + " (" + a.source + ")");
+    return out;
+}
+
+static Map<String, String> skillSources(Map<?, ?> rec) {
+    Map<String, String> out = new LinkedHashMap<>();
+    for (Active a : active(rec)) for (String s : a.f.skills) out.putIfAbsent(s, a.f.name + " (" + a.source + ")");
+    return out;
+}
+
+static Map<String, String> toolSources(Map<?, ?> rec) {
+    Map<String, String> out = new LinkedHashMap<>();
+    for (Active a : active(rec)) for (String s : a.f.tools) out.putIfAbsent(s, a.f.name + " (" + a.source + ")");
+    for (Map.Entry<String, String> en : pickSources(rec, C_TOOL).entrySet()) out.putIfAbsent(en.getKey(), en.getValue());
+    return out;
+}
+
+static Map<String, String> languageSources(Map<?, ?> rec) {
+    Map<String, String> out = new LinkedHashMap<>();
+    for (Active a : active(rec)) for (String s : a.f.languages) out.putIfAbsent(s, a.f.name + " (" + a.source + ")");
+    return out;
+}
+
+static List<String> damageResistances(Map<?, ?> rec) {
+    List<String> out = new ArrayList<>();
+    for (Active a : active(rec)) for (String s : a.f.passiveResist) if (!out.contains(s)) out.add(s);
+    return out;
+}
+
+static int darkvision(Map<?, ?> rec) {
+    int best = 0;
+    for (Active a : active(rec)) best = Math.max(best, a.f.darkvision);
+    return best;
+}
+
+// Extra max HP: hpPerLevel × class level for every feature that has it (Draconic Resilience)
+static int hpBonus(Map<?, ?> rec) {
+    int total = 0;
+    for (Active a : active(rec)) total += a.f.hpPerLevel * Math.max(1, a.clsLevel);
+    return total;
+}
+
+// Attacks per Attack action from Extra Attack features (the best one; they don't add up)
+static int attacks(Map<?, ?> rec) {
+    int best = 1;
+    for (Active a : active(rec)) if (a.f.attacks != null) best = Math.max(best, a.f.attacks.eval(rec, a.clsLevel));
+    return best;
+}
+
+// Lowest natural d20 roll that's a Critical Hit with weapon attacks (Improved Critical: 19)
+static int critRange(Map<?, ?> rec) {
+    int best = 20;
+    for (Active a : active(rec)) best = Math.min(best, a.f.critRange);
+    return best;
+}
+
+// Extra cantrips known for one class (Thaumaturge, Magician)
+static int extraCantrips(Map<?, ?> rec, String cls) {
+    int n = 0;
+    for (Active a : active(rec)) if (a.cls.equals(cls)) n += a.f.extraCantrips;
+    return n;
 }
 
 // Saving throws with Advantage from always-on features (Danger Sense)
@@ -1180,32 +1151,24 @@ static Map<String, String> bonusActions(Map<?, ?> rec) {
     return out;
 }
 
-// Weapon / armor training from features (Divine Order: Protector, Primal Order: Warden, homebrew)
+// Weapon / armor training from features (and options picked on them: Protector, Warden, Martial Training...)
 static Set<String> weaponTraining(Map<?, ?> rec) {
     Set<String> out = new LinkedHashSet<>();
     for (Active a : active(rec)) out.addAll(a.f.weaponTraining);
-    Set<String> orders = new HashSet<>(picksOfKind(rec, C_DIVINE_ORDER));
-    orders.addAll(picksOfKind(rec, C_PRIMAL_ORDER));
-    if (orders.contains("Protector") || orders.contains("Warden")) out.add("Martial");
     return out;
 }
 
 static Set<String> armorTraining(Map<?, ?> rec) {
     Set<String> out = new LinkedHashSet<>();
     for (Active a : active(rec)) out.addAll(a.f.armorTraining);
-    Set<String> orders = new HashSet<>(picksOfKind(rec, C_DIVINE_ORDER));
-    orders.addAll(picksOfKind(rec, C_PRIMAL_ORDER));
-    if (orders.contains("Protector")) out.add("Heavy");
-    if (orders.contains("Warden")) out.add("Medium");
     return out;
 }
 
-// Weapon Mastery count a class's features give at a class level (0 if none)
+// Weapon Mastery count at a class level: the class's base count, or more from a feature's Weapon Mastery part
 static int masteryCount(String cls, int clsLevel) {
-    Map<String, Object> ca = CustomAssets.classAsset(cls);
-    List<Feature> fs = ca != null ? fromAsset(ca) : builtin(cls);
-    int best = 0;
-    for (Feature f : fs) if (f.level <= clsLevel && f.weaponMastery != null) best = Math.max(best, f.weaponMastery.eval(null, clsLevel));
+    Map<String, Object> ca = ClassData.get(cls);
+    int best = ca == null || clsLevel < 1 ? 0 : CustomAssets.intVal(ca, "weaponMasteries", 0);
+    for (Feature f : fromAsset(ca)) if (f.level <= clsLevel && f.weaponMastery != null) best = Math.max(best, f.weaponMastery.eval(null, clsLevel));
     return best;
 }
 
@@ -1255,17 +1218,34 @@ static String unarmoredAcSource(Map<?, ?> rec) {
 }
 
 // Unarmored Movement: extra Speed while wearing no armor and holding no Shield
+// Extra Speed: Unarmored Movement (no armor, no Shield) plus always-on Speed parts (not in Heavy armor: Fast Movement, Roving)
 static int speedBonus(Map<?, ?> rec) {
-    if (rec == null || wearsArmor(rec) || holdsShield(rec)) return 0;
-    int best = 0;
-    for (Active a : active(rec)) if (a.f.unarmoredSpeed != null) best = Math.max(best, a.f.unarmoredSpeed.eval(rec, a.clsLevel));
-    return best;
+    if (rec == null) return 0;
+    int unarmored = 0, flat = 0;
+    boolean noArmor = !wearsArmor(rec) && !holdsShield(rec), noHeavy = !wearsHeavyArmor(rec);
+    for (Active a : active(rec)) {
+        if (noArmor && a.f.unarmoredSpeed != null) unarmored = Math.max(unarmored, a.f.unarmoredSpeed.eval(rec, a.clsLevel));
+        if (noHeavy) flat += a.f.passiveSpeed;
+    }
+    return unarmored + flat;
 }
 
 static String speedBonusSource(Map<?, ?> rec) {
-    if (speedBonus(rec) <= 0) return "";
-    for (Active a : active(rec)) if (a.f.unarmoredSpeed != null) return a.f.name + " (" + a.cls + ")";
-    return "";
+    if (speedBonus(rec) == 0) return "";
+    List<String> src = new ArrayList<>();
+    boolean noArmor = !wearsArmor(rec) && !holdsShield(rec), noHeavy = !wearsHeavyArmor(rec);
+    for (Active a : active(rec)) {
+        if ((noArmor && a.f.unarmoredSpeed != null) || (noHeavy && a.f.passiveSpeed != 0)) src.add(a.f.name + " (" + a.cls + ")");
+    }
+    return String.join(", ", src);
+}
+
+static boolean wearsHeavyArmor(Map<?, ?> rec) {
+    for (String e : CharacterStorage.recList(rec, "equipment")) {
+        GameData.ArmorInfo info = GameData.ARMOR_AC.get(GameData.stripEquipmentCount(e));
+        if (info != null && !info.isShield && info.maxDexBonus == 0) return true;
+    }
+    return false;
 }
 
 // Martial Arts die size (0 = no Martial Arts, or wearing armor / holding a Shield)
@@ -1297,6 +1277,32 @@ static String activationShort(String act) {
 // Mechanics lines; with `rec` the numbers are the character's (null: the formulas)
 static List<String> mechanics(Feature f, Map<?, ?> rec, int lv, List<Active> all, String cls) {
     List<String> out = new ArrayList<>();
+    if (K_ASI.equals(f.kind)) {
+        out.add(f.epic ? "Epic Boon: choose an Epic Boon feat (scores can reach 30), or another feat you qualify for"
+                : "Ability Score Improvement: +2 to one score or +1 to two (max 20), or a feat you qualify for");
+        return out;
+    }
+    if (K_SUBCLASS.equals(f.kind)) {
+        out.add("Choose a subclass at this level; its features are gained at the levels it lists");
+        return out;
+    }
+    if (K_LIST.equals(f.kind)) {
+        String l = f.list.isEmpty() ? "the class's own spells" : f.list;
+        if (L_ARCANUM.equals(f.listMode)) out.add("Choose one level " + f.spellLevel + " spell from " + l + "; cast it once per Long Rest without a slot");
+        else if (L_ALWAYS.equals(f.listMode)) out.add("Always prepared: " + l + " (spells of levels you can cast; they don't count against prepared spells)");
+        else out.add("Unlocks " + l + ": you can choose your spells from it");
+        if (f.freeCasts != null) out.add("Cast its spells " + (rec != null ? String.valueOf(f.freeCasts.eval(rec, lv)) : f.freeCasts.text())
+                + " times per Long Rest without a spell slot");
+        return out;
+    }
+    if (K_RESOURCE.equals(f.kind)) {
+        String n = rec != null ? String.valueOf(f.uses.eval(rec, lv)) : f.uses.text();
+        String die = f.die == null ? "" : rec != null ? "d" + f.die.eval(rec, lv) : dieText(f.die);
+        List<String> rs = new ArrayList<>();
+        for (FeatureSchema.Rule r : f.replenish) rs.add(FeatureSchema.ruleText(r, rec, lv));
+        out.add("Class Resource: " + n + (f.dice ? " × " + die : "") + (rs.isEmpty() ? " · regained on a Long Rest" : " · " + String.join("; ", rs)));
+        return out;
+    }
     if (!PASSIVE.equals(f.activation)) {
         String t = f.activation;
         if (!T_SELF.equals(f.target) && f.usable()) t += " · " + f.target + (f.range > 0 ? " within " + f.range + " ft." : "");
@@ -1365,8 +1371,34 @@ static List<String> mechanics(Feature f, Map<?, ?> rec, int lv, List<Active> all
     if (!f.weaponTraining.isEmpty()) out.add(String.join(", ", f.weaponTraining) + " weapon proficiency");
     if (!f.armorTraining.isEmpty()) out.add(String.join(", ", f.armorTraining) + " armor training");
     if (f.weaponMastery != null) out.add("Weapon Mastery: " + (rec != null ? String.valueOf(f.weaponMastery.eval(rec, lv)) : f.weaponMastery.text()) + " weapons");
+    if (f.attacks != null) out.add("Attacks per Attack action: " + (rec != null ? String.valueOf(f.attacks.eval(rec, lv)) : f.attacks.text()));
+    if (f.critRange < 20) out.add("Critical Hit on a " + f.critRange + "–20 with weapon attacks and Unarmed Strikes");
+    if (f.hpPerLevel > 0) out.add("+" + f.hpPerLevel + " Hit Point maximum per class level");
+    if (f.passiveSpeed != 0) out.add((f.passiveSpeed > 0 ? "+" : "") + f.passiveSpeed + " ft. Speed (not while wearing Heavy armor)");
+    if (f.darkvision > 0) out.add("Darkvision " + f.darkvision + " ft.");
+    if (!f.skills.isEmpty()) out.add("Skill proficiency: " + String.join(", ", f.skills));
+    if (!f.saves.isEmpty()) out.add("Saving throw proficiency: " + String.join(", ", f.saves));
+    if (!f.tools.isEmpty()) out.add("Tool proficiency: " + String.join(", ", f.tools));
+    if (!f.languages.isEmpty()) out.add("Languages: " + String.join(", ", f.languages));
+    if (!f.passiveResist.isEmpty()) out.add("Resistance to " + String.join(", ", f.passiveResist) + " damage");
+    if (f.extraCantrips > 0) out.add("+" + f.extraCantrips + " cantrip" + (f.extraCantrips == 1 ? "" : "s") + " known");
+    if (!f.skillBonusAbility.isEmpty() && !f.skillBonusSkills.isEmpty()) {
+        out.add("+ " + f.skillBonusAbility + " modifier (min +1) to " + String.join(", ", f.skillBonusSkills) + " checks");
+    }
+    if (f.perTurn) out.add("Once per turn");
+    if (f.magical) out.add("Magical");
+    if (f.concentration) out.add("Requires Concentration");
+    if (!f.triggers.isEmpty()) out.add("Triggers: " + String.join("; ", f.triggers));
+    if (!f.condition.isEmpty()) out.add("Only when: " + FeatureSchema.conditionText(f.condition));
+    if (!f.endCondition.isEmpty()) out.add("Ends early if: " + FeatureSchema.conditionText(f.endCondition));
+    for (String l : f.logged) out.add("Tracked (apply it at the table): " + l);
     if (!C_NONE.equals(f.choiceKind)) {
         String n = f.choiceCount == null ? "1" : rec != null ? String.valueOf(f.choiceCount.eval(rec, lv)) : f.choiceCount.text();
+        if (C_OPTIONS.equals(f.choiceKind)) {
+            List<String> names = new ArrayList<>();
+            for (Feature it : optionItems(f)) names.add(it.name);
+            out.add("Choose " + n + " of: " + (names.isEmpty() ? "(no options yet)" : String.join(", ", names)));
+        } else
         out.add("Choose " + n + " × " + f.choiceKind + (f.choiceOptions.isEmpty() ? "" : " (" + String.join(", ", f.choiceOptions) + ")"));
         if (C_FORM.equals(f.choiceKind)) {
             String cr;
@@ -1387,6 +1419,20 @@ static List<String> mechanics(Feature f, Map<?, ?> rec, int lv, List<Active> all
         }
     }
     return out;
+}
+
+// A die size that may grow: "d8", or "d8, d10 at 10, d12 at 18"
+static String dieText(Amount die) {
+    if (A_FIXED.equals(die.kind)) return "d" + die.value;
+    if (!A_TABLE.equals(die.kind)) return "d(" + die.text() + ")";
+    StringBuilder sb = new StringBuilder();
+    int prev = -1;
+    for (int i = 0; i < 20; i++) {
+        if (die.table[i] == prev) continue;
+        prev = die.table[i];
+        sb.append(sb.length() > 0 ? ", " : "").append("d").append(prev).append(i == 0 ? "" : " at " + (i + 1));
+    }
+    return sb.toString();
 }
 
 static String summary(Feature f) {

@@ -20,8 +20,8 @@ static final String PACK_FORMAT = "dnd-engine-homebrew";
 
 static final String ITEMS = "Items", WEAPONS = "Weapons", ARMOR = "Armor", NPCS = "NPCs", MAPS = "Maps",
         CONDITIONS = "Conditions", SPELLS = "Spells", BACKGROUNDS = "Backgrounds", SPECIES = "Species",
-        CLASSES = "Classes", SUBCLASSES = "Subclasses", FEATS = "Feats";
-static final String[] CATEGORIES = {ITEMS, WEAPONS, ARMOR, NPCS, MAPS, CONDITIONS, SPELLS, FEATS, BACKGROUNDS, SPECIES, CLASSES, SUBCLASSES};
+        CLASSES = "Classes", SUBCLASSES = "Subclasses", FEATS = "Feats", LISTS = "Lists";
+static final String[] CATEGORIES = {ITEMS, WEAPONS, ARMOR, NPCS, MAPS, CONDITIONS, SPELLS, LISTS, FEATS, BACKGROUNDS, SPECIES, CLASSES, SUBCLASSES};
 
 static final Map<String, String> JSON_KEYS = new LinkedHashMap<>();
 static final Map<String, String> SINGULAR = new LinkedHashMap<>();
@@ -29,7 +29,7 @@ static {
     String[][] rows = {
             {ITEMS, "items", "Item"}, {WEAPONS, "weapons", "Weapon"}, {ARMOR, "armor", "Armor"},
             {NPCS, "npcs", "NPC"}, {MAPS, "maps", "Map"}, {CONDITIONS, "conditions", "Condition"},
-            {SPELLS, "spells", "Spell"}, {FEATS, "feats", "Feat"}, {BACKGROUNDS, "backgrounds", "Background"}, {SPECIES, "species", "Species"},
+            {SPELLS, "spells", "Spell"}, {LISTS, "lists", "List"}, {FEATS, "feats", "Feat"}, {BACKGROUNDS, "backgrounds", "Background"}, {SPECIES, "species", "Species"},
             {CLASSES, "classes", "Class"}, {SUBCLASSES, "subclasses", "Subclass"}};
     for (String[] r : rows) {
         JSON_KEYS.put(r[0], r[1]);
@@ -138,10 +138,11 @@ static {
 }
 
 static List<String> classOptions() {
-    List<String> out = new ArrayList<>();
-    for (String c : GameData.CLASS_INFO.keySet()) if (GameData.hitDieMax(c) > 0) out.add(c);
-    for (Map<String, Object> a : DATA.get(CLASSES)) if (!out.contains(str(a, "name"))) out.add(str(a, "name"));
-    return out;
+    return ClassData.names();
+}
+
+static List<String> listOptions() {
+    return ClassData.listNames();
 }
 
 static List<String> conditionOptions() {
@@ -172,7 +173,8 @@ static final String TEXT = "TEXT", AREA = "AREA", INT = "INT", BOOL = "BOOL", CH
         MULTI = "MULTI", LIST = "LIST", ABILITIES = "ABILITIES", ENTRIES = "ENTRIES", TAGS = "TAGS",
         TOKEN = "TOKEN", // {shape, color, image}: a map token (see Tokens)
         SPELL_LIST = "SPELL_LIST", // list of spell names, picked from a searchable list (NPC spellcasting)
-        FEATURES = "FEATURES"; // class / subclass features built from modular parts (ClassFeatures, edited by FeatureEditor)
+        FEATURES = "FEATURES", // class / subclass features built from modular parts (ClassFeatures, edited by FeatureEditor)
+        RAW = "RAW"; // structured JSON edited by a custom editor (the class editor's packages, tables, subclasses)
 // Link kinds: what clicking a value in the detail overlay opens
 static final String LINK_SKILL = "skill", LINK_CONDITION = "condition", LINK_CLASS = "class",
         LINK_LANGUAGE = "language", LINK_STAT = "stat", LINK_FEAT = "feat", LINK_TAG = "tag", LINK_SPELL = "spell";
@@ -418,35 +420,46 @@ static {
             entries("traits", "Species traits").traitTypes().section("Traits")
                     .help("Set a trait's type to Damage Vulnerability, Resistance or Immunity and pick the damage type: characters of this species get it on the sheet and in Combat.")));
 
+    // Classes are edited in ClassEditor (tabs: Base, Proficiencies, Magic, Levels, Subclasses) and viewed in ClassView; these
+    // fields give a new asset its defaults and drive import / export. See ClassData for the full shape.
     SCHEMAS.put(CLASSES, Arrays.asList(
             text("name", "Name").hint("e.g. Runesmith"),
             area("description", "Description"),
+            choice("template", "Template", ClassData.TEMPLATES),
             choice("hitDie", "Hit die", HIT_DICE).def("d8"),
             new Field("primaryAbilities", "Primary abilities", MULTI).opts(GameData.STAT_ORDER).link(LINK_STAT),
+            num("weaponMasteries", "Weapon Mastery (weapons)", 0, 10, 0),
+            choice("masteryWeapons", "Mastery applies to", ClassData.MASTERY_FILTERS),
+            new Field("multiclass", "Multiclass requirement", RAW),
+            new Field("packages", "Starting equipment", RAW),
             new Field("savingThrows", "Saving throw proficiencies", MULTI).opts(GameData.STAT_ORDER).link(LINK_STAT),
-            new Field("skillChoices", "Skill options", MULTI).opts(GameData.ALL_SKILLS).link(LINK_SKILL).section("Proficiencies"),
+            new Field("skillChoices", "Skill options", MULTI).opts(GameData.ALL_SKILLS).link(LINK_SKILL),
             num("skillChoiceCount", "Skills to choose", 0, 18, 2),
             multi("armorTraining", "Armor training", ARMOR_TRAINING),
-            multi("weaponProficiencies", "Weapon proficiencies", WEAPON_TRAINING),
-            list("toolProficiencies", "Tool & other proficiencies").help("One per line."),
-            choice("spellcasting", "Spellcasting progression", SPELLCASTING).section("Spellcasting")
-                    .help("Full = Wizard-style slots, Half = Paladin-style, Pact = Warlock-style."),
+            new Field("weaponProficiencies", "Weapon proficiencies", MULTI).opts(() -> Arrays.asList(ClassData.WEAPON_GROUPS)),
+            new Field("toolProficiencies", "Tool proficiencies", MULTI).opts(GameData::allTools),
+            new Field("toolChoices", "Tool choices", RAW),
+            bool("spellcaster", "Spellcasting"),
+            choice("casterType", "Caster type", ClassData.CASTER_TYPES),
             choice("spellcastingAbility", "Spellcasting ability", "INT", "WIS", "CHA"),
-            new Field("spellListFrom", "Spell list", CHOICE).opts(() -> {
-                List<String> o = new ArrayList<>();
-                o.add(OWN_SPELL_LIST);
-                o.addAll(classOptions());
-                return o;
-            }).def(OWN_SPELL_LIST).help("Use another class's spell list, or its own (spells that list this class)."),
-            new Field("features", "Class features (levels 1-20)", FEATURES).section("Features")
-                    .help("Build each feature from parts: how it's activated, its uses and recharge, targets, healing / damage, a lasting effect, "
-                            + "turn-economy grants, extra damage on a hit, always-on bonuses and choices. Only the name and description are free text."),
-            num("startingGold", "Starting gold (Package A)", 0, 10000, 10).section("Starting equipment"),
-            num("packageBGold", "Package B gold", 0, 10000, 100),
-            list("startingEquipment", "Starting equipment (Package A)").help("One item per line.")));
+            choice("slotProgression", "Spell slot progression", ClassData.PROGRESSIONS),
+            new Field("cantripTable", "Cantrips known", RAW),
+            new Field("preparedTable", "Prepared spells", RAW),
+            num("spellbookStart", "Spellbook: spells at level 1", 0, 30, 6),
+            num("spellbookPerLevel", "Spellbook: spells per level", 0, 10, 2),
+            new Field("features", "Levels", FEATURES),
+            new Field("subclasses", "Subclasses", RAW)));
+
+    SCHEMAS.put(LISTS, Arrays.asList(
+            text("name", "Name").hint("e.g. Sorcerer Level 1 Spell List"),
+            area("description", "Description"),
+            new Field("fromClasses", "Every spell on these class lists", MULTI).opts(CustomAssets::classOptions).link(LINK_CLASS)
+                    .help("Includes every spell (official or homebrew) tagged with one of these classes, now and later."),
+            new Field("spells", "Spells", SPELL_LIST).opts(CustomAssets::spellOptions).link(LINK_SPELL)
+                    .help("Spells picked one by one, of any level. A class's Magic List Unlock ability opens the list to it.")));
 
     SCHEMAS.put(SUBCLASSES, Arrays.asList(
-            new Field("parentClass", "Parent class", CHOICE).opts(CustomAssets::classOptions).def("Fighter").link(LINK_CLASS),
+            new Field("parentClass", "Parent class", CHOICE).opts(CustomAssets::classOptions).def("").link(LINK_CLASS),
             text("name", "Subclass name").hint("e.g. Path of the Tide"),
             area("description", "Description"),
             num("subclassLevel", "Chosen at class level", 1, 20, 3),
@@ -471,7 +484,7 @@ static {
     FILTER_KEYS.put(SPELLS, "level");
     FILTER_KEYS.put(FEATS, "featType");
     FILTER_KEYS.put(SPECIES, "size");
-    FILTER_KEYS.put(CLASSES, "spellcasting");
+    FILTER_KEYS.put(CLASSES, "template");
     FILTER_KEYS.put(SUBCLASSES, "parentClass");
 }
 
@@ -594,6 +607,7 @@ static Map<String, Object> newAsset(String cat) {
         else if (TAGS.equals(f.type)) a.put(f.key, new ArrayList<Object>(Collections.singletonList(Tags.HOMEBREW)));
         else if (TOKEN.equals(f.type)) a.put(f.key, Tokens.defaults(Tokens.NPC_COLOR));
         else if (MULTI.equals(f.type) || LIST.equals(f.type) || ENTRIES.equals(f.type) || SPELL_LIST.equals(f.type) || FEATURES.equals(f.type)) a.put(f.key, new ArrayList<>());
+        else if (RAW.equals(f.type)) a.put(f.key, "multiclass".equals(f.key) ? new LinkedHashMap<String, Object>() : new ArrayList<>());
         else if (ABILITIES.equals(f.type)) {
             Map<String, Object> ab = new LinkedHashMap<>();
             for (String s : GameData.STAT_ORDER) ab.put(s, 10);
@@ -645,6 +659,29 @@ static String validate(String cat, Map<String, Object> a) {
     if (CLASSES.equals(cat) || SUBCLASSES.equals(cat)) {
         String fp = FeatureEditor.validate(entries(a, "features"));
         if (fp != null) return fp;
+        String rp = FeatureEditor.validateResources(entries(a, "resources"), entries(a, "features"), new HashSet<>());
+        if (rp != null) return rp;
+    }
+    if (CLASSES.equals(cat)) {
+        {
+            Set<String> subNames = new HashSet<>();
+            for (Object o : ClassData.listOf(a.get("subclasses"))) {
+                if (!(o instanceof Map)) continue;
+                String sn = str((Map<?, ?>) o, "name").trim();
+                if (sn.isEmpty()) return "Give every subclass a name.";
+                if (!subNames.add(sn.toLowerCase())) return "Two subclasses are named \"" + sn + "\".";
+                String sp = FeatureEditor.validate(entries((Map<?, ?>) o, "features"));
+                if (sp != null) return sn + ": " + sp;
+                Set<String> taken = new HashSet<>();
+                for (Map<String, Object> e : entries(a, "resources")) taken.add(str(e, "name").trim().toLowerCase());
+                for (Map<String, Object> e : entries(a, "features")) taken.add(str(e, "name").trim().toLowerCase());
+                String sr = FeatureEditor.validateResources(entries((Map<?, ?>) o, "resources"), entries((Map<?, ?>) o, "features"), taken);
+                if (sr != null) return sn + ": " + sr;
+            }
+        }
+        int subs = 0;
+        for (Map<String, Object> f : entries(a, "features")) if (ClassFeatures.K_SUBCLASS.equals(str(f, "kind"))) subs++;
+        if (subs > 1) return "A class can only have one Subclass Choice ability.";
     }
     if (CLASSES.equals(cat) && ("Custom".equalsIgnoreCase(name))) return "\"Custom\" is reserved for the wizard's manual class.";
     if ((SPECIES.equals(cat) || BACKGROUNDS.equals(cat)) && "Custom".equalsIgnoreCase(name)) {
@@ -661,7 +698,8 @@ static String overridesBuiltIn(String cat, String name) {
     if (name == null || name.trim().isEmpty()) return null;
     name = name.trim();
     Map<?, ?> table = null;
-    if (CLASSES.equals(cat)) table = BUILTIN_CLASS_INFO();
+    if (CLASSES.equals(cat)) return ClassData.official(name) != null ? CustomAssets.str(ClassData.official(name), "name") : null;
+    if (LISTS.equals(cat)) return ClassData.officialList(name) != null ? name : null;
     else if (SPECIES.equals(cat)) table = snapshotOf(GameData.SPECIES_INFO);
     else if (BACKGROUNDS.equals(cat)) table = snapshotOf(GameData.BACKGROUND_INFO);
     else if (CONDITIONS.equals(cat)) table = snapshotOf(GameData.CONDITION_INFO);
@@ -675,10 +713,6 @@ static String overridesBuiltIn(String cat, String name) {
         for (String f : builtinNames(FEATS)) if (f.equalsIgnoreCase(name)) return f;
     }
     return null;
-}
-
-private static Map<?, ?> BUILTIN_CLASS_INFO() {
-    return snapshotOf(GameData.CLASS_INFO);
 }
 
 // Adds or replaces (by id), then saves and re-applies
@@ -719,10 +753,31 @@ static void delete(String cat, String id) {
     commit();
 }
 
+// A homebrew copy of an official class or list (the editor opens it); null if there's no such official asset
+static Map<String, Object> copyOfficial(String cat, String name) {
+    Map<String, Object> src = CLASSES.equals(cat) ? ClassData.official(name) : LISTS.equals(cat) ? ClassData.officialList(name) : null;
+    if (src == null) return null;
+    Map<String, Object> copy = deepCopy(src);
+    stripBuiltin(copy);
+    copy.put("id", newId());
+    copy.put("name", uniqueName(cat, str(src, "name") + " (Copy)", ""));
+    copy.put("tags", new ArrayList<Object>(Collections.singletonList(Tags.HOMEBREW)));
+    put(cat, copy);
+    return copy;
+}
+
+@SuppressWarnings("unchecked")
+private static void stripBuiltin(Map<String, Object> m) {
+    m.remove("builtin");
+    Object subs = m.get("subclasses");
+    if (subs instanceof List) for (Object o : (List<?>) subs) if (o instanceof Map) { ((Map<String, Object>) o).remove("builtin"); ((Map<String, Object>) o).put("id", newId()); }
+}
+
 static Map<String, Object> duplicate(String cat, String id) {
     Map<String, Object> src = find(cat, id);
     if (src == null) return null;
     Map<String, Object> copy = deepCopy(src);
+    stripBuiltin(copy);
     copy.put("id", newId());
     copy.put("name", uniqueName(cat, str(src, "name") + " (Copy)", str(src, "parentClass")));
     put(cat, copy);
@@ -796,6 +851,13 @@ static void load() {
                 }
             }
         }
+        // homebrew classes saved before the class editor get its fields (packages, Magic tab, spell list ability)
+        boolean migrated = false;
+        for (Map<String, Object> c : DATA.get(CLASSES)) if (ClassData.migrate(c)) migrated = true;
+        // abilities saved in the older parts format move to the feature schema (FeatureSchema)
+        for (Map<String, Object> c : DATA.get(CLASSES)) if (ClassData.upgradeFeatures(c)) migrated = true;
+        for (Map<String, Object> c : DATA.get(SUBCLASSES)) if (ClassData.upgradeFeatures(c)) migrated = true;
+        if (migrated) save();
     } catch (Exception ex) {
         // custom_assets.json unreadable: start empty rather than crash (the file is left untouched until the next save)
     }
@@ -996,6 +1058,10 @@ private static void restoreSnapshots() {
 
 // Inserts new keys just before the wizard's "Custom" entry (or at the end); keys that already
 // exist (homebrew overriding a built-in) are replaced in place.
+static void insertClasses(Map<String, String[]> classes) {
+    insertBeforeCustom(GameData.CLASS_INFO, classes);
+}
+
 private static <V> void insertBeforeCustom(Map<String, V> map, Map<String, V> additions) {
     if (additions.isEmpty()) return;
     LinkedHashMap<String, V> rebuilt = new LinkedHashMap<>();
@@ -1012,16 +1078,10 @@ private static <V> void insertBeforeCustom(Map<String, V> map, Map<String, V> ad
     map.putAll(rebuilt);
 }
 
-private static final int[] FULL_CANTRIPS = {3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5};
-private static final int[] FULL_PREPARED = {4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 22};
-private static final int[] HALF_PREPARED = {2, 3, 4, 5, 6, 6, 7, 7, 9, 9, 10, 10, 11, 11, 12, 12, 14, 14, 15, 15};
-private static final int[] PACT_CANTRIPS = {2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4};
-private static final int[] PACT_PREPARED = {2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15};
-
 static void applyToRuntime() {
     snapshot(GameData.CLASS_INFO, GameData.SPECIES_INFO, GameData.BACKGROUND_INFO, GameData.BACKGROUND_STATS,
-            GameData.BACKGROUND_SKILL_PROFICIENCIES, GameData.BACKGROUND_EQUIPMENT, GameData.CLASS_EQUIPMENT,
-            GameData.CLASS_PACKAGE_B_GOLD, GameData.CONDITION_INFO, GameData.CLASS_SAVING_THROWS,
+            GameData.BACKGROUND_SKILL_PROFICIENCIES, GameData.BACKGROUND_EQUIPMENT,
+            GameData.CONDITION_INFO, GameData.CLASS_SAVING_THROWS, SpellData.CASTER_STYLE, SpellData.SPELLBOOK_SIZE,
             GameData.CLASS_DECISIONS, GameData.LANGUAGE_INFO, GameData.ARMOR_AC, GameData.SPELL_SLOTS_LEVEL1,
             SpellData.SPELLS, SpellData.CASTING_ABILITY, SpellData.CASTER_TYPE, SpellData.CANTRIPS_BY_LEVEL,
             SpellData.PREPARED_BY_LEVEL, FeatData.GENERAL_FEATS, FeatData.EPIC_BOONS, ORIGIN_FEATS, CombatSpells.DEFS);
@@ -1072,38 +1132,8 @@ static void applyToRuntime() {
     }
     insertBeforeCustom(GameData.BACKGROUND_INFO, backgrounds);
 
-    // Classes: rules tables first (spells need CASTER_TYPE to exist before decisions are counted)
-    Map<String, String[]> classes = new LinkedHashMap<>();
-    for (Map<String, Object> a : DATA.get(CLASSES)) {
-        String name = str(a, "name");
-        classes.put(name, new String[]{str(a, "hitDie").isEmpty() ? "d8" : str(a, "hitDie"), classInfoText(a)});
-        GameData.CLASS_SAVING_THROWS.put(name, list(a, "savingThrows").toArray(new String[0]));
-        SpellData.CASTING_ABILITY.remove(name);
-        SpellData.CASTER_TYPE.remove(name);
-        SpellData.CANTRIPS_BY_LEVEL.remove(name);
-        SpellData.PREPARED_BY_LEVEL.remove(name);
-        GameData.SPELL_SLOTS_LEVEL1.remove(name);
-        String casting = str(a, "spellcasting");
-        String ability = str(a, "spellcastingAbility").isEmpty() ? "INT" : str(a, "spellcastingAbility");
-        if ("Full".equals(casting)) {
-            SpellData.caster(name, ability, SpellData.FULL, FULL_CANTRIPS, FULL_PREPARED);
-            GameData.SPELL_SLOTS_LEVEL1.put(name, 2);
-        } else if ("Half".equals(casting)) {
-            SpellData.caster(name, ability, SpellData.HALF, null, HALF_PREPARED);
-            GameData.SPELL_SLOTS_LEVEL1.put(name, 2);
-        } else if ("Pact".equals(casting)) {
-            SpellData.caster(name, ability, SpellData.PACT, PACT_CANTRIPS, PACT_PREPARED);
-            GameData.SPELL_SLOTS_LEVEL1.put(name, 1);
-        }
-        List<String> equip = list(a, "startingEquipment");
-        if (!equip.isEmpty()) {
-            GameData.CLASS_EQUIPMENT.put(name, new EquipmentPackage(intVal(a, "startingGold", 0), equip.toArray(new String[0])));
-        } else {
-            GameData.CLASS_EQUIPMENT.remove(name);
-        }
-        GameData.CLASS_PACKAGE_B_GOLD.put(name, intVal(a, "packageBGold", 0));
-    }
-    insertBeforeCustom(GameData.CLASS_INFO, classes);
+    // Classes (official classes.json + homebrew): rules tables first (spells need CASTER_TYPE before decisions are counted)
+    ClassData.apply();
 
     // Feats (a homebrew feat replaces a built-in of the same name, whatever its type)
     for (Map<String, Object> a : DATA.get(FEATS)) {
@@ -1131,21 +1161,8 @@ static void applyToRuntime() {
         if (cd != null) CombatSpells.DEFS.put(s.name, cd);
     }
 
-    // Level-1 wizard choices for homebrew classes (counts capped by what's actually available)
-    for (Map<String, Object> a : DATA.get(CLASSES)) {
-        String name = str(a, "name");
-        List<DecisionItem> items = new ArrayList<>();
-        List<String> skillOpts = list(a, "skillChoices");
-        int n = Math.min(intVal(a, "skillChoiceCount", 2), skillOpts.size());
-        if (n > 0) items.add(GameData.skills("Which skills? (" + n + ")", n, skillOpts.toArray(new String[0])));
-        if (SpellData.isCaster(name)) {
-            int c = Math.min(SpellData.cantripsKnown(name, 1), SpellData.classSpells(name, 0, 0).size());
-            if (c > 0) items.add(GameData.cantrips("Cantrips? (" + c + ")", c));
-            int p = Math.min(SpellData.preparedCount(name, 1), SpellData.classSpells(name, 1, 1).size());
-            if (p > 0) items.add(GameData.spellsLevel1("Prepared spells? (" + p + ")", p));
-        }
-        GameData.CLASS_DECISIONS.put(name, items);
-    }
+    // Level-1 wizard choices for every class (counts capped by what's actually available)
+    ClassData.applyDecisions();
 
     for (Runnable r : CHANGE_LISTENERS) r.run();
 }
@@ -1304,20 +1321,6 @@ private static String backgroundInfoText(Map<String, Object> a) {
     return sb.toString();
 }
 
-private static String classInfoText(Map<String, Object> a) {
-    StringBuilder sb = new StringBuilder(str(a, "description"));
-    List<String> facts = new ArrayList<>();
-    List<String> prim = list(a, "primaryAbilities");
-    if (!prim.isEmpty()) facts.add("Primary abilities: " + String.join(", ", prim));
-    List<String> saves = list(a, "savingThrows");
-    if (!saves.isEmpty()) facts.add("Saving throws: " + String.join(", ", saves));
-    String casting = str(a, "spellcasting");
-    if (!casting.isEmpty() && !"None".equals(casting)) facts.add("Spellcasting: " + casting + " (" + str(a, "spellcastingAbility") + ")");
-    if (sb.length() > 0 && !facts.isEmpty()) sb.append("\n\n");
-    sb.append(String.join("\n", facts)).append(sb.length() > 0 ? "\n\n" : "").append("Homebrew class.");
-    return sb.toString();
-}
-
 // ===============================================================
 // Built-in (official) content, as it was before homebrew was merged in
 // ===============================================================
@@ -1339,7 +1342,9 @@ static List<String> builtinNames(String cat) {
             addKeys(out, snapshotOf(FeatData.GENERAL_FEATS));
             addKeys(out, snapshotOf(FeatData.EPIC_BOONS));
             break;
-        case CLASSES: addKeys(out, snapshotOf(GameData.CLASS_INFO), "Custom"); break;
+        case CLASSES: out.addAll(ClassData.officialNames()); break; // classes.json
+        case SUBCLASSES: for (Object[] sp : ClassData.officialSubclasses()) out.add(str(ClassData.castMap(sp[1]), "name")); break;
+        case LISTS: out.addAll(ClassData.officialListNames()); break;
         case SPECIES: addKeys(out, snapshotOf(GameData.SPECIES_INFO), "Custom"); break;
         case BACKGROUNDS: addKeys(out, snapshotOf(GameData.BACKGROUND_INFO), "Custom"); break;
         case CONDITIONS: addKeys(out, snapshotOf(GameData.CONDITION_INFO), "Conscious", "Unconscious"); break;
@@ -1383,12 +1388,35 @@ static String builtinFeatType(String name) {
     return f != null && FeatData.CATEGORY_EPIC.equals(f.category) ? FEAT_EPIC : FEAT_GENERAL;
 }
 
-private static String casterLabel(String cls) {
-    Object t = snapshotOf(SpellData.CASTER_TYPE).get(cls);
-    if (SpellData.FULL.equals(t)) return "Full";
-    if (SpellData.HALF.equals(t)) return "Half";
-    if (SpellData.PACT.equals(t)) return "Pact";
-    return "None";
+// One-line summary of a class asset (official or homebrew)
+static String classSummary(Map<String, Object> a) {
+    List<String> p = new ArrayList<>();
+    p.add(str(a, "template").isEmpty() ? "Class" : str(a, "template"));
+    p.add("Hit die " + (str(a, "hitDie").isEmpty() ? "d8" : str(a, "hitDie")));
+    p.add(bool(a, "spellcaster") ? str(a, "slotProgression") + " spellcasting (" + str(a, "spellcastingAbility") + ")" : "No spellcasting");
+    int subs = ClassData.listOf(a.get("subclasses")).size();
+    if (subs > 0) p.add(subs + (subs == 1 ? " subclass" : " subclasses"));
+    return String.join(" · ", p);
+}
+
+static String listSummary(Map<String, Object> a) {
+    int n = ClassData.listSpells(a).size();
+    List<String> from = list(a, "fromClasses");
+    return plural(n, "spell") + (from.isEmpty() ? "" : " · every " + String.join(" / ", from) + " spell");
+}
+
+// A list's spells grouped by level, as text (search and detail)
+static String listText(Map<String, Object> a) {
+    StringBuilder sb = new StringBuilder(str(a, "description"));
+    Map<Integer, List<String>> byLevel = new TreeMap<>();
+    for (String n : ClassData.listSpells(a)) {
+        Spell s = SpellData.lookup(n);
+        if (s != null) byLevel.computeIfAbsent(s.level, k -> new ArrayList<>()).add(n);
+    }
+    for (Map.Entry<Integer, List<String>> en : byLevel.entrySet()) {
+        sb.append(sb.length() > 0 ? "\n\n" : "").append(en.getKey() == 0 ? "Cantrips" : "Level " + en.getKey()).append(": ").append(String.join(", ", en.getValue()));
+    }
+    return sb.toString();
 }
 
 private static String armorCategory(GameData.ArmorInfo a) {
@@ -1420,7 +1448,8 @@ static String builtinFilterValue(String cat, String name) {
             return a instanceof GameData.ArmorInfo ? armorCategory((GameData.ArmorInfo) a) : "—";
         }
         case SPECIES: return GameData.computeSize(name);
-        case CLASSES: return casterLabel(name);
+        case CLASSES: { Map<String, Object> c = ClassData.official(name); return c == null ? null : str(c, "template"); }
+        case SUBCLASSES: { Object[] sp = ClassData.officialSubclass(name); return sp == null ? null : String.valueOf(sp[0]); }
         case NPCS: { Map<String, Object> b = BeastData.byName(name); return b == null ? null : str(b, "creatureType"); }
         default: return null;
     }
@@ -1473,10 +1502,22 @@ static String builtinSummary(String cat, String name) {
             break;
         }
         case CLASSES: {
-            Object info = snapshotOf(GameData.CLASS_INFO).get(name);
-            if (info instanceof String[]) p.add("Hit die " + ((String[]) info)[0]);
-            String c = casterLabel(name);
-            p.add("None".equals(c) ? "No spellcasting" : c + " caster");
+            Map<String, Object> c = ClassData.official(name);
+            if (c != null) p.add(classSummary(c));
+            break;
+        }
+        case SUBCLASSES: {
+            Object[] sp = ClassData.officialSubclass(name);
+            if (sp != null) {
+                p.add(sp[0] + " subclass");
+                p.add("from level " + Math.max(1, ClassData.subclassLevel(String.valueOf(sp[0]))));
+                p.add(plural(entries(ClassData.castMap(sp[1]), "features").size(), "feature"));
+            }
+            break;
+        }
+        case LISTS: {
+            Map<String, Object> l = ClassData.officialList(name);
+            if (l != null) p.add(listSummary(l));
             break;
         }
         case SPECIES:
@@ -1537,14 +1578,24 @@ static String builtinDescription(String cat, String name) {
             return d == null ? "" : d + "\n\nOrigin feat (granted by a background).";
         }
         case CLASSES: {
-            Object info = snapshotOf(GameData.CLASS_INFO).get(name);
-            if (!(info instanceof String[])) return "";
-            StringBuilder sb = new StringBuilder(((String[]) info)[1]).append("\n\nHit die: ").append(((String[]) info)[0]);
-            Object saves = snapshotOf(GameData.CLASS_SAVING_THROWS).get(name);
-            if (saves instanceof String[]) sb.append("\nSaving throws: ").append(String.join(", ", (String[]) saves));
-            String c = casterLabel(name);
-            if (!"None".equals(c)) sb.append("\nSpellcasting: ").append(c).append(" caster (").append(snapshotOf(SpellData.CASTING_ABILITY).get(name)).append(")");
+            Map<String, Object> oc = ClassData.official(name);
+            if (oc == null) return "";
+            StringBuilder ob = new StringBuilder(ClassData.infoText(oc));
+            for (ClassFeatures.Feature f : ClassFeatures.fromAsset(oc)) ob.append("\n").append(f.name);
+            for (Object o : ClassData.listOf(oc.get("subclasses"))) if (o instanceof Map) ob.append("\n").append(str((Map<?, ?>) o, "name"));
+            return ob.toString();
+        }
+        case SUBCLASSES: {
+            Object[] sp = ClassData.officialSubclass(name);
+            if (sp == null) return "";
+            Map<String, Object> sa = ClassData.castMap(sp[1]);
+            StringBuilder sb = new StringBuilder(str(sa, "description"));
+            for (ClassFeatures.Feature f : ClassFeatures.fromAsset(sa)) sb.append("\n\nLevel ").append(f.level).append(": ").append(f.name).append(". ").append(f.description);
             return sb.toString();
+        }
+        case LISTS: {
+            Map<String, Object> l = ClassData.officialList(name);
+            return l == null ? "" : listText(l);
         }
         case SPECIES: {
             StringBuilder sb = new StringBuilder(String.valueOf(snapshotOf(GameData.SPECIES_INFO).get(name)));
@@ -1600,18 +1651,24 @@ static void removeTagFromAssets(String tag) {
 // Lookups used by GameData / SpellData / App / LevelUpPanel
 // ===============================================================
 static Map<String, Object> speciesAsset(String name) { return findByName(SPECIES, name); }
-static Map<String, Object> classAsset(String name) { return findByName(CLASSES, name); }
+// The effective class (homebrew, else the official one from classes.json)
+static Map<String, Object> classAsset(String name) { return ClassData.get(name); }
 static Map<String, Object> backgroundAsset(String name) { return findByName(BACKGROUNDS, name); }
 
+// Subclasses of a class: its own (class editor) and standalone Subclass assets
 static List<Map<String, Object>> subclassesFor(String cls) {
-    List<Map<String, Object>> out = new ArrayList<>();
-    for (Map<String, Object> a : DATA.get(SUBCLASSES)) if (cls.equals(str(a, "parentClass"))) out.add(a);
-    return out;
+    return ClassData.subclasses(cls);
 }
 
 static Map<String, Object> subclassAsset(String cls, String name) {
-    for (Map<String, Object> a : subclassesFor(cls)) if (str(a, "name").equals(name)) return a;
-    return null;
+    return ClassData.subclass(cls, name);
+}
+
+// Standalone homebrew Subclass assets only
+static List<Map<String, Object>> standaloneSubclasses(String cls) {
+    List<Map<String, Object>> out = new ArrayList<>();
+    for (Map<String, Object> a : DATA.get(SUBCLASSES)) if (cls.equals(str(a, "parentClass"))) out.add(a);
+    return out;
 }
 
 // Feature entries gained at exactly `level` (class or subclass asset)
@@ -1698,7 +1755,19 @@ static List<String[]> sheetProficiencies(Map<?, ?> rec) {
         addAllNew(armor, list(ca, "armorTraining"), armorSrc, primary + " class");
         addAllNew(weapons, list(ca, "weaponProficiencies"), weaponSrc, primary + " class");
         addAllNew(tools, list(ca, "toolProficiencies"), toolSrc, primary + " class");
+        // tools picked in the wizard from the class's tool choices ("Musical Instruments? (3)")
+        List<DecisionItem> decisions = GameData.CLASS_DECISIONS.get(primary);
+        Map<String, List<String>> picks = CharacterStorage.recChoicesMap(rec);
+        if (decisions != null) {
+            for (DecisionItem d : decisions) {
+                if (!"CHOICE".equals(d.type) || d.options == null || d.options.length == 0) continue;
+                List<String> chosen = picks.get(d.label);
+                if (chosen == null || chosen.isEmpty() || !GameData.allTools().contains(d.options[0])) continue;
+                addAllNew(tools, chosen, toolSrc, primary + " class choice");
+            }
+        }
     }
+    for (Map.Entry<String, String> en : ClassFeatures.toolSources(rec).entrySet()) addAllNew(tools, Collections.singletonList(en.getKey()), toolSrc, en.getValue());
     String bgName = CharacterStorage.recStr(rec, "background");
     Map<String, Object> bg = backgroundAsset(bgName);
     if (bg != null) addAllNew(tools, list(bg, "toolProficiencies"), toolSrc, bgName + " background");
@@ -1820,13 +1889,12 @@ static String summary(String cat, Map<String, Object> a) {
             if (intVal(a, "darkvision", 0) > 0) p.add("Darkvision " + intVal(a, "darkvision", 0) + " ft.");
             p.add(plural(entries(a, "traits").size(), "trait"));
             break;
-        case CLASSES: {
-            p.add("Hit die " + str(a, "hitDie"));
-            String casting = str(a, "spellcasting");
-            p.add("None".equals(casting) || casting.isEmpty() ? "No spellcasting" : casting + " caster");
-            p.add(plural(entries(a, "features").size(), "feature"));
+        case CLASSES:
+            p.add(classSummary(a));
             break;
-        }
+        case LISTS:
+            p.add(listSummary(a));
+            break;
         case FEATS: {
             String type = str(a, "featType").isEmpty() ? FEAT_GENERAL : str(a, "featType");
             p.add(FEAT_EPIC.equals(type) ? "Epic Boon" : type + " feat");

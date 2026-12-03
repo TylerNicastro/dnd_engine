@@ -49,7 +49,7 @@ private static String restPreview(Map<?, ?> rec, boolean longRest) {
         if (!a.f.hasUses()) continue;
         int u = used.getOrDefault(a.key(), 0);
         if (u <= 0) continue;
-        int back = longRest || ClassFeatures.R_SHORT.equals(a.f.recharge) ? u : ClassFeatures.R_SHORT_ONE.equals(a.f.recharge) ? 1 : 0;
+        int back = ClassFeatures.regained(a, longRest, u, rec);
         if (back > 0) parts.add(a.f.name + " +" + back);
     }
     return parts.isEmpty() ? "" : "\n\nRecovers: " + String.join(", ", parts) + ".";
@@ -69,7 +69,8 @@ static List<JComponent> cards(Map<?, ?> rec, Consumer<Map<String, Object>> onSav
 private static JComponent card(Map<?, ?> rec, List<ClassFeatures.Active> all, ClassFeatures.Active a, Consumer<Map<String, Object>> onSave) {
     ClassFeatures.Feature f = a.f;
     List<String> mech = ClassFeatures.mechanics(f, rec, a.clsLevel, all, a.cls);
-    String subtitle = a.source + (ClassFeatures.PASSIVE.equals(f.activation) ? "" : " · " + ClassFeatures.activationShort(f.activation));
+    String subtitle = a.source + (ClassFeatures.K_RESOURCE.equals(f.kind) ? " · Class Resource"
+            : ClassFeatures.PASSIVE.equals(f.activation) ? "" : " · " + ClassFeatures.activationShort(f.activation));
 
     JPanel card = new JPanel();
     card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
@@ -207,7 +208,8 @@ private static String rechargeShort(String r) {
     switch (r) {
         case ClassFeatures.R_SHORT: return "Short Rest";
         case ClassFeatures.R_SHORT_ONE: return "Long Rest (+1 on Short)";
-        default: return "Long Rest";
+        case ClassFeatures.R_LONG: return "Long Rest";
+        default: return r;
     }
 }
 
@@ -225,7 +227,7 @@ private static JComponent choiceRow(Map<?, ?> rec, ClassFeatures.Active a, Consu
         chip.setForeground(App.GOLD);
         chip.setFont(new Font("SansSerif", Font.BOLD, 11));
         chip.setBorder(BorderFactory.createCompoundBorder(new LineBorder(App.SHEET_BORDER, 1, true), new EmptyBorder(2, 7, 2, 7)));
-        App.clickable(chip, () -> App.showInfoOverlay(chip, p, a.f.choiceKind + " · " + a.f.name, ClassFeatures.optionInfo(a.f.choiceKind, p), null));
+        App.clickable(chip, () -> App.showInfoOverlay(chip, p, a.f.choiceKind + " · " + a.f.name, ClassFeatures.optionInfo(a.f, p), null));
         row.add(chip);
     }
     JButton pick = Tokens.smallButton(picks.size() < count ? "Choose (" + picks.size() + " / " + count + ")" : "Change",
@@ -278,7 +280,7 @@ static void showChoicePicker(Component anchor, Map<?, ?> rec, ClassFeatures.Acti
         boxes.put(o, b);
         JLabel info = new JLabel("ⓘ");
         info.setForeground(App.GOLD);
-        App.clickable(info, () -> App.showInfoOverlay(info, o, a.f.choiceKind, ClassFeatures.optionInfo(a.f.choiceKind, o), null));
+        App.clickable(info, () -> App.showInfoOverlay(info, o, a.f.choiceKind, ClassFeatures.optionInfo(a.f, o), null));
         cell.add(b);
         cell.add(info);
         grid.add(cell);

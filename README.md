@@ -9,7 +9,8 @@ A fan-made character builder and campaign toolkit for Dungeons & Dragons 5th Edi
 - **Character creation wizard:** species, class, ability scores (point buy, rolled or custom), background, skills, languages, spells and starting equipment.
 - **Character sheets:** stats, skills, spells and spell slots, equipment, coins and conditions. Click any value to see what it is and where it comes from.
 - **Level up:** hit points, multiclassing, feats and epic boons, new spells and spell swaps.
-- **Asset Library:** browse all built-in content and create your own homebrew items, weapons, armor, spells, feats, species, backgrounds, classes, subclasses, conditions, NPCs and maps. Homebrew can be shared as JSON packs.
+- **Asset Library:** browse all built-in content and create your own homebrew items, weapons, armor, spells, spell lists, feats, species, backgrounds, classes, subclasses, conditions, NPCs and maps. Homebrew can be shared as JSON packs.
+- **Class builder:** classes are pure data. Start a class from a template (Full Caster, Half Caster or Martial), then fill in tabs for its base info and starting packages (with their worth in GP), proficiencies, magic, abilities at every level 1-20 (features, ASIs, spell list unlocks, the subclass choice) and subclasses. All 13 official classes and their subclasses are built the same way, and any of them can be duplicated as a starting point.
 - **Tags and content filters:** every asset has tags (source book, homebrew, spell school, level and class, plus your own). Turn a tag off to hide that content from character creation and level up, for example to run a core-rules-only campaign.
 - **Maps and combat:** grid maps with walls, doors and clickable encounter pins. Place character and NPC tokens (shape, color or a custom picture; Large and bigger creatures cover more squares), assign up to 10 teams, roll initiative and run turns with movement ranges that respect walls and doors.
 
@@ -26,7 +27,7 @@ javac -encoding UTF-8 -d bin src/*.java
 java -cp bin App
 ```
 
-Run it from the project folder so it can find `spells.json` and `weapons.json`. Characters are saved to `characters.json` and homebrew to `custom_assets.json` in the same folder.
+Run it from the project folder so it can find `spells.json`, `weapons.json`, `beasts.json` and `classes.json`. Characters are saved to `characters.json` and homebrew to `custom_assets.json` in the same folder.
 
 ### Browser
 
@@ -45,6 +46,8 @@ Then open http://localhost:8000/. In the browser, your data is stored locally in
 | --- | --- |
 | `src/App.java` | Entry point, main window and most screens |
 | `src/GameData.java`, `SpellData.java`, `FeatData.java`, `WeaponData.java` | Built-in rules data |
+| `classes.json`, `src/ClassData.java` | The official classes, subclasses and spell lists (data in the class editor's format) and the class rules built from them |
+| `src/ClassFeatures.java`, `FeatureEditor.java`, `ClassEditor.java`, `ClassView.java` | Modular class abilities, the class editor and the class page |
 | `src/CustomAssets.java`, `AssetLibraryPanel.java` | Homebrew data and the Asset Library |
 | `src/Tags.java` | Tags and content filters |
 | `src/LevelUpPanel.java`, `MapEditorPanel.java` | Level up and the map editor |
@@ -61,6 +64,8 @@ To be clear about what this project contains: the built-in data (spells, feats, 
 The summaries are not a replacement for the books. If you play D&D, please buy the official rulebooks.
 
 Parts of this work include material from the System Reference Document 5.2 ("SRD 5.2") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.
+
+The official classes and subclasses (`classes.json`: the 2024 *Player's Handbook* classes and their subclasses, plus the Artificer and its subclasses from *Eberron: Forge of the Artificer*) are short summaries written for this app; they describe what each feature does so the app can apply it, and don't reproduce the books' text. The class and subclass spell lists name spells; spells the app doesn't have yet are listed by name only.
 
 The built-in beasts (`beasts.json`) are full stat blocks from the SRD 5.2. Five of them (Poisonous Snake, Giant Poisonous Snake, Quipper, Sea Horse and Giant Sea Horse) use their 2014 names and stat blocks from the System Reference Document 5.1 ("SRD 5.1") by Wizards of the Coast LLC, which is also licensed under the Creative Commons Attribution 4.0 International License. The markdown was converted into the app's NPC format; attack lines have their "Hit:" label restored and dinosaurs are stored as Beasts with the role "Dinosaur".
 
