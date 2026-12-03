@@ -10,6 +10,9 @@ import java.util.List;
 // components are scaled from their own values, which are remembered on each component, so 100% restores them exactly.
 // Components built later are scaled as they join the window. Drawings with sizes of their own (map and combat boards,
 // which have their own zoom) are left alone.
+// It also applies two Settings: the screen width (maximum widths of 400 px or more are widened toward the window's width,
+// see wide()) and the color theme (new components pass through Settings.recolorNew). Its event queue hands mouse-wheel
+// events over text to TextScroll first. In the browser build only the zoom keys are off (the browser zooms).
 final class UiZoom {
 private UiZoom() { }
 
@@ -18,7 +21,9 @@ private static final int NORMAL = 4;
 private static final String FONT = "uiZoom.font", PREF = "uiZoom.pref", MIN = "uiZoom.min", MAX = "uiZoom.max", SKIP = "uiZoom.skip";
 
 private static int step = NORMAL;
-private static boolean used;                 // zoomed at least once: new components need checking from then on
+private static boolean used;                 // zoomed or widened at least once: new components need checking from then on
+private static boolean zoomKeys = true;      // false in the browser (its own zoom)
+private static int lastWidth = -1;
 private static double wheel;                 // part of a wheel notch not yet acted on (touchpads)
 private static JFrame frame;
 private static final List<Component> added = new ArrayList<>();
@@ -27,11 +32,22 @@ private static javax.swing.Timer noticeTimer;
 
 static double zoom() { return STEPS[step]; }
 
-static void install(JFrame f) {
+static void install(JFrame f, boolean withZoomKeys) {
     frame = f;
+    zoomKeys = withZoomKeys;
+    used = Settings.width > Settings.WIDTH_NORMAL;
     Toolkit.getDefaultToolkit().addAWTEventListener(e -> {
-        if (used && e.getID() == ContainerEvent.COMPONENT_ADDED) later(((ContainerEvent) e).getChild());
+        if ((used || !Settings.DEFAULT_THEME.equals(Settings.theme)) && e.getID() == ContainerEvent.COMPONENT_ADDED) later(((ContainerEvent) e).getChild());
     }, AWTEvent.CONTAINER_EVENT_MASK);
+    // widened sizes follow the window's width
+    f.addComponentListener(new ComponentAdapter() {
+        @Override
+        public void componentResized(ComponentEvent e) {
+            if (Settings.width <= Settings.WIDTH_NORMAL || f.getWidth() == lastWidth) return;
+            lastWidth = f.getWidth();
+            refresh();
+        }
+    });
     // taken before any component sees them, so Ctrl + wheel never also scrolls the list under the pointer
     Toolkit.getDefaultToolkit().getSystemEventQueue().push(new EventQueue() {
         @Override
@@ -42,6 +58,14 @@ static void install(JFrame f) {
 }
 
 private static boolean handled(AWTEvent e) {
+    if (e instanceof MouseWheelEvent && !((MouseWheelEvent) e).isControlDown()) {
+        try {
+            return TextScroll.handle((MouseWheelEvent) e);
+        } catch (RuntimeException ex) {
+            return false; // never let text scrolling break the wheel
+        }
+    }
+    if (!zoomKeys) return false;
     if (e instanceof MouseWheelEvent && ((MouseWheelEvent) e).isControlDown()) {
         wheel += ((MouseWheelEvent) e).getPreciseWheelRotation();
         if (Math.abs(wheel) >= 1) {
@@ -67,11 +91,38 @@ static void set(int to) {
     step = next;
     if (changed) {
         used = true;
-        apply(frame.getRootPane());
-        frame.getRootPane().revalidate();
-        frame.repaint();
+        refresh();
     }
     showNotice();
+}
+
+static void step(int by) { set(step + by); }
+static void reset() { set(NORMAL); }
+
+// The screen width setting moved (Settings): re-apply every remembered size
+static void widthChanged() {
+    if (frame == null) return;
+    used = true;
+    refresh();
+}
+
+private static void refresh() {
+    apply(frame.getRootPane());
+    frame.getRootPane().revalidate();
+    frame.repaint();
+}
+
+// A width cap widened by the screen width setting: from `w` (normal) toward `avail` (the full width)
+static int wide(int w, int avail) {
+    double t = Settings.widen();
+    if (t <= 0 || avail <= w) return w;
+    return (int) Math.round(w + (avail - w) * t);
+}
+
+// ...with the window's content width as the full width
+static int wide(int w) {
+    if (frame == null) return w;
+    return wide(w, frame.getContentPane().getWidth() - 40);
 }
 
 // A component just added somewhere: scale it once the code building it has finished with it
@@ -87,7 +138,11 @@ private static void later(Component c) {
             added.clear();
         }
         // one still detached is scaled when it (or its parent) is attached
-        for (Component x : now) if (SwingUtilities.isDescendingFrom(x, frame)) apply(x);
+        for (Component x : now) {
+            if (!SwingUtilities.isDescendingFrom(x, frame)) continue;
+            if (used) apply(x);
+            Settings.recolorNew(x);
+        }
     });
 }
 
@@ -118,6 +173,8 @@ private static Dimension scaled(JComponent j, String key, Dimension cur) {
     Dimension[] saved = (Dimension[]) j.getClientProperty(key);
     Dimension own = saved != null && saved[1].equals(cur) ? saved[0] : new Dimension(cur);
     Dimension next = new Dimension(length(own.width), length(own.height));
+    // content-wide caps (rows, cards, forms) follow the screen width setting
+    if (MAX.equals(key) && own.width >= 400 && own.width < Short.MAX_VALUE) next.width = wide(next.width);
     j.putClientProperty(key, new Dimension[]{own, next});
     return new Dimension(next);
 }

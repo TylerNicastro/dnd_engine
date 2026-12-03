@@ -20,7 +20,6 @@ static final class UI {
     Supplier<Object> value;
 }
 
-private static final Color CARD = App.SHEET_CARD, SUB = App.SHEET_ROW_ALT;
 private static final int FREE = 0, LEVELS = 1, OPTIONS = 2;
 
 // Problems that stop a class from being finished (null = fine). Drafts skip this.
@@ -322,7 +321,6 @@ private static void showAddMenu(Component anchor, int level, boolean levelsTab, 
     String[][] kinds = {
             {ClassFeatures.K_FEATURE, "An ability built from rows: uses, duration, activations, magical, a condition and effects (plus an optional choice)."},
             {ClassFeatures.K_ASI, "An Ability Score Improvement or feat (tick Epic Boon for level 19). Level up offers the choice at this level."},
-            {ClassFeatures.K_LIST, "Unlocks a spell list (Asset Library → Lists): spells to choose from, always-prepared spells, or one spell of a set level."},
             {ClassFeatures.K_SUBCLASS, "The level the subclass is chosen at. Adds the Subclasses tab, where you build the subclasses."}};
     for (String[] k : kinds) {
         JButton b = App.overlayButton("", false);
@@ -461,7 +459,7 @@ private static final class Card {
         this.fixedLevel = Math.max(1, Math.min(20, level));
         ClassFeatures.Feature f = ClassFeatures.parse(m);
         this.kind = mode == OPTIONS ? ClassFeatures.K_FEATURE : f.kind;
-        panel.setBackground(CARD);
+        panel.setBackground(App.SHEET_CARD);
         Color edge = ClassFeatures.K_ASI.equals(kind) ? new Color(120, 170, 230) : ClassFeatures.K_LIST.equals(kind) ? new Color(170, 120, 220)
                 : ClassFeatures.K_SUBCLASS.equals(kind) ? new Color(110, 190, 120) : App.GOLD;
         panel.setBorder(BorderFactory.createCompoundBorder(
@@ -648,7 +646,7 @@ private abstract static class Part {
 
     Part(String title, String tip, boolean enabled) {
         panel.setOpaque(true);
-        panel.setBackground(SUB);
+        panel.setBackground(App.SHEET_ROW_ALT);
         panel.setBorder(BorderFactory.createCompoundBorder(new EmptyBorder(6, 0, 0, 0),
                 BorderFactory.createCompoundBorder(new LineBorder(App.SHEET_BORDER, 1, true), new EmptyBorder(4, 8, 6, 8))));
         panel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -933,7 +931,7 @@ static final class DiceUI {
 }
 
 // An optional Amount (checkbox + amount)
-private static final class OptAmount {
+static final class OptAmount {
     final JPanel panel = new JPanel();
     final JCheckBox box;
     final AmountUI amount;

@@ -8,7 +8,9 @@ import java.util.List;
 //   kind = "Feature"          : the schema in FeatureSchema (uses, duration, activations, magical, condition, effects) + choice
 //   kind = "ASI / Feat"         : an Ability Score Improvement or feat at this level; epic: an Epic Boon (level 19)
 //   kind = "Magic List Unlock"  : list (a Lists asset), listMode (LIST_MODES), spellLevel (Arcanum: the one spell level),
-//                                 freeCasts: Amount (casts per Long Rest without a slot, e.g. Favored Enemy)
+//                                 freeCasts: Amount (casts per Long Rest without a slot, e.g. Favored Enemy), upTo (highest spell
+//                                 level it offers; -1 = any the class can cast, 0 = cantrips only). The class editor keeps these in
+//                                 the class's / subclass's "spellLists" table (Magic tab); older ones in "features" still work.
 //   kind = "Subclass Choice"    : the class level its subclass is chosen at (the class asset's "subclasses" tab)
 //   choice  : {kind (CHOICE_KINDS), count: Amount, options[] (optional subset of the kind's list),
 //              items[] (kind "Options": each option is itself a feature; the picked ones apply their parts)}
@@ -446,6 +448,7 @@ static final class Feature {
     boolean epic;                       // ASI: Epic Boon
     String list = "", listMode = L_CHOOSE;
     int spellLevel = 1;                 // Arcanum: the spell level of its one spell
+    int upTo = -1;                      // Choose from / Always prepared: only spells up to this level (-1 = any the class can cast, 0 = cantrips)
     Amount freeCasts;                   // list spells cast this many times per Long Rest without a slot
     // always-on extras (passive)
     Amount attacks;                     // attacks per Attack action (Extra Attack)
@@ -604,6 +607,7 @@ static Feature parseLegacy(Map<?, ?> m) {
     String lm = CustomAssets.str(m, "listMode");
     f.listMode = Arrays.asList(LIST_MODES).contains(lm) ? lm : L_CHOOSE;
     f.spellLevel = Math.max(0, Math.min(9, CustomAssets.intVal(m, "spellLevel", 1)));
+    f.upTo = Math.max(-1, Math.min(9, CustomAssets.intVal(m, "upTo", -1)));
     f.freeCasts = Amount.of(m.get("freeCasts"));
     f.uses = Amount.of(m.get("uses"));
     String rc = CustomAssets.str(m, "recharge");
@@ -767,6 +771,14 @@ static List<Feature> fromAsset(Map<String, Object> asset) {
     for (Map<String, Object> e : CustomAssets.entries(asset, "features")) {
         Feature f = parse(e);
         if (!f.name.isEmpty()) out.add(f);
+    }
+    // the Magic tab's spell lists are Magic List Unlock abilities kept in their own table
+    for (Map<String, Object> e : CustomAssets.entries(asset, "spellLists")) {
+        Map<String, Object> m = new LinkedHashMap<>(e);
+        m.put("kind", K_LIST);
+        if (CustomAssets.str(m, "name").trim().isEmpty()) m.put("name", CustomAssets.str(m, "list").isEmpty() ? "Spell List" : CustomAssets.str(m, "list"));
+        Feature f = parse(m);
+        out.add(f);
     }
     out.sort(Comparator.comparingInt(x -> x.level));
     List<Feature> ro = Collections.unmodifiableList(out);
@@ -1291,6 +1303,8 @@ static List<String> mechanics(Feature f, Map<?, ?> rec, int lv, List<Active> all
         if (L_ARCANUM.equals(f.listMode)) out.add("Choose one level " + f.spellLevel + " spell from " + l + "; cast it once per Long Rest without a slot");
         else if (L_ALWAYS.equals(f.listMode)) out.add("Always prepared: " + l + " (spells of levels you can cast; they don't count against prepared spells)");
         else out.add("Unlocks " + l + ": you can choose your spells from it");
+        if (f.upTo == 0) out.add("Cantrips only");
+        else if (f.upTo > 0) out.add("Only spells of level " + f.upTo + " or lower (and cantrips)");
         if (f.freeCasts != null) out.add("Cast its spells " + (rec != null ? String.valueOf(f.freeCasts.eval(rec, lv)) : f.freeCasts.text())
                 + " times per Long Rest without a spell slot");
         return out;

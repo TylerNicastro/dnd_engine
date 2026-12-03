@@ -200,8 +200,8 @@ class LevelUpPanel {
         }
         int oldPact = SpellData.pactLevel(ClassData.casterLevels(rec, classLevels)), newPact = SpellData.pactLevel(ClassData.casterLevels(rec, newClassLevels));
         if (oldPact != newPact) {
-            int oc = SpellData.pactSlotCount(oldPact), nc = SpellData.pactSlotCount(newPact);
-            int ol = SpellData.pactSlotLevel(oldPact), nl = SpellData.pactSlotLevel(newPact);
+            int[] op = SpellData.pactSlots(ClassData.casterLevels(rec, classLevels)), np = SpellData.pactSlots(ClassData.casterLevels(rec, newClassLevels));
+            int oc = op[0], nc = np[0], ol = op[1], nl = np[1];
             if (oc != nc || ol != nl) {
                 add(content, bullet("Pact Magic: " + (oc == 0 ? "none" : oc + " × level " + ol) + "  →  " + nc + " × level " + nl + " (recharge on a Short Rest)"));
             }
@@ -615,7 +615,7 @@ class LevelUpPanel {
         List<String> prepared = new ArrayList<>();
         List<String> spellbook = new ArrayList<>();
         List<String> arcanum = new ArrayList<>();
-        String cantripOut, cantripIn, spellOut, spellIn;
+        List<String> cantripOut = new ArrayList<>(), cantripIn = new ArrayList<>(), spellOut = new ArrayList<>(), spellIn = new ArrayList<>();
         String error;
     }
 
@@ -732,21 +732,24 @@ class LevelUpPanel {
 
         // ---- Optional swaps (only when the class already had spells) ----
         SpellPicker cantripOutPicker = null, cantripInPicker = null, spellOutPicker = null, spellInPicker = null;
+        // how many of each the class lets you replace at this level (Magic tab: replacements per level)
+        int cantripSwaps = SpellData.cantripSwaps(key, newClassLevel), spellSwaps = SpellData.spellSwaps(key, newClassLevel);
         if (oldClassLevel >= 1) {
-            boolean levelUpSwap = SpellData.isLearned(key);
-            if (cantripTarget > 0 && !cur.get("cantrips").isEmpty() && !cantripOptions.isEmpty()) {
-                add(content, subheading("Replace a cantrip (optional)"));
+            boolean levelUpSwap = !SpellData.SWAP_ANY.equals(SpellData.restSwap(key));
+            if (cantripSwaps > 0 && cantripTarget > 0 && !cur.get("cantrips").isEmpty() && !cantripOptions.isEmpty()) {
+                add(content, subheading(cantripSwaps == 1 ? "Replace a cantrip (optional)" : "Replace up to " + cantripSwaps + " cantrips (optional)"));
                 add(content, gap(4));
-                add(content, muted("2024 rules: whenever you gain a " + cls + " level, you can replace one cantrip with another from the " + cls + " list."));
+                add(content, muted("When you gain this " + cls + " level, you can replace " + (cantripSwaps == 1 ? "one cantrip" : "up to " + cantripSwaps + " cantrips")
+                        + " with others from the " + cls + " list. Pick them in the same order."));
                 add(content, gap(8));
                 add(content, label("Forget:"));
                 add(content, gap(4));
-                cantripOutPicker = new SpellPicker(cls, toSpells(cur.get("cantrips")), 1, infoTitle, infoText, noop);
+                cantripOutPicker = new SpellPicker(cls, toSpells(cur.get("cantrips")), cantripSwaps, infoTitle, infoText, noop);
                 add(content, cantripOutPicker.panel);
                 add(content, gap(8));
                 add(content, label("Learn instead:"));
                 add(content, gap(4));
-                cantripInPicker = new SpellPicker(cls, cantripOptions, 1, infoTitle, infoText, noop);
+                cantripInPicker = new SpellPicker(cls, cantripOptions, cantripSwaps, infoTitle, infoText, noop);
                 add(content, cantripInPicker.panel);
                 add(content, gap(16));
             }
@@ -762,22 +765,23 @@ class LevelUpPanel {
             } else {
                 inOptions = filter(SpellData.classSpells(view, cls, newClassLevel, 1, maxLv), notPreparable);
             }
-            if (!swappable.isEmpty() && !inOptions.isEmpty()) {
-                add(content, subheading("Replace a prepared spell (optional)"));
+            if (spellSwaps > 0 && !swappable.isEmpty() && !inOptions.isEmpty()) {
+                String what = spellSwaps == 1 ? "one prepared spell" : "up to " + spellSwaps + " prepared spells";
+                add(content, subheading(spellSwaps == 1 ? "Replace a prepared spell (optional)" : "Replace up to " + spellSwaps + " prepared spells (optional)"));
                 add(content, gap(4));
                 add(content, muted(levelUpSwap
-                        ? "2024 rules: whenever you gain a " + cls + " level, you can replace one prepared spell with another " + cls + " spell."
-                        : wizard ? "Wizards can change prepared spells (from the spellbook) after any Long Rest; swap one here if you like."
-                        : cls + "s can change prepared spells after a Long Rest; swap one here if you like."));
+                        ? "When you gain this " + cls + " level, you can replace " + what + " with other " + cls + " spells. Pick them in the same order."
+                        : wizard ? cls + "s can change prepared spells (from the spellbook) after any Long Rest; replace " + what + " here if you like."
+                        : cls + "s can change prepared spells after a Long Rest; replace " + what + " here if you like."));
                 add(content, gap(8));
                 add(content, label("Replace:"));
                 add(content, gap(4));
-                spellOutPicker = new SpellPicker(cls, toSpells(swappable), 1, infoTitle, infoText, noop);
+                spellOutPicker = new SpellPicker(cls, toSpells(swappable), spellSwaps, infoTitle, infoText, noop);
                 add(content, spellOutPicker.panel);
                 add(content, gap(8));
                 add(content, label("With:"));
                 add(content, gap(4));
-                spellInPicker = new SpellPicker(cls, inOptions, 1, infoTitle, infoText, noop);
+                spellInPicker = new SpellPicker(cls, inOptions, spellSwaps, infoTitle, infoText, noop);
                 add(content, spellInPicker.panel);
                 add(content, gap(16));
             }
@@ -808,21 +812,17 @@ class LevelUpPanel {
             }
             if (cOut != null) {
                 List<String> o = cOut.selected(), i = cIn.selected();
-                if (o.isEmpty() != i.isEmpty()) return fail(ch, "To replace a cantrip, pick both the cantrip to forget and the one to learn (or neither).");
-                if (!o.isEmpty()) {
-                    if (ch.cantrips.contains(i.get(0))) return fail(ch, i.get(0) + " is already one of your new cantrips. Pick a different replacement.");
-                    ch.cantripOut = o.get(0);
-                    ch.cantripIn = i.get(0);
-                }
+                if (o.size() != i.size()) return fail(ch, "To replace cantrips, pick as many to learn as to forget (" + o.size() + " forgotten, " + i.size() + " learned).");
+                for (String n : i) if (ch.cantrips.contains(n)) return fail(ch, n + " is already one of your new cantrips. Pick a different replacement.");
+                ch.cantripOut = o;
+                ch.cantripIn = i;
             }
             if (sOut != null) {
                 List<String> o = sOut.selected(), i = sIn.selected();
-                if (o.isEmpty() != i.isEmpty()) return fail(ch, "To replace a spell, pick both the spell to replace and its replacement (or neither).");
-                if (!o.isEmpty()) {
-                    if (ch.prepared.contains(i.get(0))) return fail(ch, i.get(0) + " is already one of your newly prepared spells. Pick a different replacement.");
-                    ch.spellOut = o.get(0);
-                    ch.spellIn = i.get(0);
-                }
+                if (o.size() != i.size()) return fail(ch, "To replace spells, pick as many replacements as spells to replace (" + o.size() + " replaced, " + i.size() + " picked).");
+                for (String n : i) if (ch.prepared.contains(n)) return fail(ch, n + " is already one of your newly prepared spells. Pick a different replacement.");
+                ch.spellOut = o;
+                ch.spellIn = i;
             }
             return ch;
         };
@@ -1077,13 +1077,13 @@ class LevelUpPanel {
             LinkedHashMap<String, Map<String, List<String>>> all = CharacterStorage.recClassSpells(rec);
             Map<String, List<String>> lists = all.computeIfAbsent(cls, k -> CharacterStorage.emptyClassSpells());
             List<String> cantrips = lists.get("cantrips"), prepared = lists.get("prepared");
-            if (spells.cantripOut != null) {
-                int i = cantrips.indexOf(spells.cantripOut);
-                if (i >= 0) cantrips.set(i, spells.cantripIn);
+            for (int k = 0; k < spells.cantripOut.size() && k < spells.cantripIn.size(); k++) {
+                int i = cantrips.indexOf(spells.cantripOut.get(k));
+                if (i >= 0) cantrips.set(i, spells.cantripIn.get(k));
             }
-            if (spells.spellOut != null) {
-                int i = prepared.indexOf(spells.spellOut);
-                if (i >= 0) prepared.set(i, spells.spellIn);
+            for (int k = 0; k < spells.spellOut.size() && k < spells.spellIn.size(); k++) {
+                int i = prepared.indexOf(spells.spellOut.get(k));
+                if (i >= 0) prepared.set(i, spells.spellIn.get(k));
             }
             addAllNew(cantrips, spells.cantrips);
             addAllNew(lists.get("spellbook"), spells.spellbook);
@@ -1377,7 +1377,7 @@ class LevelUpPanel {
         App.styleInfoTextArea(text);
         text.setText(initialText);
         p.add(title, BorderLayout.NORTH);
-        p.add(text, BorderLayout.CENTER);
+        p.add(App.infoScroll(text, text), BorderLayout.CENTER);
         return p;
     }
 

@@ -7,6 +7,16 @@ import java.awt.*;
 class PatchNotes {
 
 static final String[][] NOTES = {
+    {"2026-12-03", "Magic editor, Settings & scrolling text",
+        "Asset Library: the class Magic tab is rebuilt in cards: Casting (caster type, spellcasting ability, spellcasting focus, ritual casting, and what a Long Rest lets the character change), Spell slots, Spells per level and Spell lists.",
+        "Asset Library: new Custom slot progression: set the slots of every spell level (1st to 9th) at every class level, starting from the Full, Half or Third table, and choose how its levels count when multiclassing. Pact Magic classes can have their own slot count and slot level table.",
+        "Asset Library: the per-level table now sets how many cantrips and spells a character can replace at each level. Level up offers that many swaps (including none).",
+        "Asset Library: spell lists moved to the Magic tab (and to each subclass's card): the list, the class level it opens at, how it's used (choose from, always prepared, Mystic Arcanum), an optional spell level cap, free casts per Long Rest and its description.",
+        "Asset Library: subclasses with their own spellcasting (Eldritch Knight, Arcane Trickster) use the same Magic controls. A class's page shows its focus, ritual casting, Long Rest rule, replacements and highest spell level per level.",
+        "Official classes now list their spellcasting focus and ritual casting. Paladins and Rangers replace one prepared spell after a Long Rest, as in the 2024 rules; the character sheet shows each class's rule.",
+        "New Settings on the main menu: a screen width slider (from the normal middle of the screen up to the whole width), seven color themes that apply right away, and zoom buttons.",
+        "Every text box scrolls with the mouse wheel up and down, and sideways with Shift + wheel, exactly to the end of its text. When a box reaches its end, the page around it keeps scrolling.",
+        "Character creation and level up: long descriptions in the info panels now scroll instead of being cut off."},
     {"2026-12-02", "Feature builder & Class Resources",
         "Asset Library: the Movement / Position condition has a new Moved in a Straight Line option, with a distance.",
         "Asset Library: new Preceded By condition with its own Prior Condition and Unless Interrupted By builders.",

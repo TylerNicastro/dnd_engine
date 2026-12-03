@@ -1029,7 +1029,7 @@ static int[] remainingSlots(Map<?, ?> rec) {
 }
 
 static int pactLevel(Map<?, ?> rec) {
-    return rec == null ? 0 : SpellData.pactSlotLevel(SpellData.pactLevel(ClassData.casterLevels(rec)));
+    return rec == null ? 0 : SpellData.pactSlots(ClassData.casterLevels(rec))[1];
 }
 
 static int[] maxSlots(Map<?, ?> rec, boolean pc) {

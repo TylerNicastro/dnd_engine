@@ -1,0 +1,567 @@
+{
+  "format": "dnd-engine-backup",
+  "version": 1,
+  "exportedAt": "2026-12-03T02:43:29.654752200Z",
+  "characters": {
+    "characters": [
+      {
+        "name": "Sylve",
+        "species": "Elf",
+        "lineage": "Wood Elf",
+        "characterClass": "Ranger",
+        "background": "Wayfarer",
+        "backgroundSkills": ["Insight","Stealth"],
+        "stats": {
+          "STR": 12.0,
+          "DEX": 16.0,
+          "CON": 13.0,
+          "INT": 12.0,
+          "WIS": 13.0,
+          "CHA": 7.0
+        },
+        "hp": 18.0,
+        "speed": 35.0,
+        "size": "Medium",
+        "creatureType": "Humanoid",
+        "climbSpeed": null,
+        "spellSlots": 2.0,
+        "cantripsKnown": [],
+        "spellsKnown": ["Detect Magic","Ensnaring Strike"],
+        "gold": 22.0,
+        "equipment": ["Dagger (2)","Thieves' tools","Bedroll (2)","Gaming set","Pouch","Traveler's clothes","Studded leather armor","Longbow","Arrow (20)","Quiver","Shortsword (2)","Backpack","Mess kit","Tinderbox","Torch (10)","Rations (10)","Hempen rope (50)","Waterskin"],
+        "classChoices": {
+          "Skills? (3)": ["Survival","Perception","Nature"],
+          "Prepared spells? (2)": ["Detect Magic","Ensnaring Strike"]
+        },
+        "asiMode": "PLUS2PLUS1",
+        "asiIncreases": {
+          "DEX": 2.0,
+          "WIS": 1.0
+        },
+        "backgroundPackage": "A",
+        "classPackage": "A",
+        "level": 2.0,
+        "conditions": ["Conscious"],
+        "classLevels": {
+          "Ranger": 2.0
+        },
+        "hpRolls": [6.0],
+        "feats": [],
+        "classSpells": {
+          "Ranger": {
+            "prepared": ["Detect Magic","Ensnaring Strike","Cure Wounds"]
+          }
+        },
+        "hitDice": "2d10",
+        "spellSlotsUsed": {},
+        "pactSlotsUsed": 0.0,
+        "id": "0cd786d2102b",
+        "speciesRules": 2024.0
+      },
+      {
+        "name": "Garden",
+        "species": "Gnome",
+        "lineage": "Forest Gnome",
+        "characterClass": "Fighter",
+        "background": "Criminal",
+        "backgroundSkills": ["Deception","Stealth"],
+        "stats": {
+          "STR": 16.0,
+          "DEX": 12.0,
+          "CON": 14.0,
+          "INT": 13.0,
+          "WIS": 12.0,
+          "CHA": 10.0
+        },
+        "hp": 48.0,
+        "speed": 30.0,
+        "size": "Small",
+        "creatureType": "Humanoid",
+        "climbSpeed": null,
+        "spellSlots": null,
+        "cantripsKnown": [],
+        "spellsKnown": [],
+        "gold": 20.0,
+        "equipment": ["Daggers (2)","Thieves' tools","Crowbar","Pouch (2)","Traveler's clothes","Chain mail","Greatsword","Flail","Javelin (8)","Backpack","Bedroll","Mess kit","Tinderbox","Torch (10)","Rations (10)","Hempen rope (50)","Waterskin"],
+        "classChoices": {
+          "Which skills? (2)": ["Acrobatics","Animal Handling"],
+          "Fighting Style?": ["Dueling"]
+        },
+        "asiMode": "PLUS2PLUS1",
+        "asiIncreases": {
+          "CON": 2.0,
+          "DEX": 1.0
+        },
+        "backgroundPackage": "A",
+        "classPackage": "A",
+        "level": 5.0,
+        "classLevels": {
+          "Fighter": 5.0
+        },
+        "hpRolls": [10.0,7.0,9.0,2.0],
+        "feats": [
+          {
+            "name": "Ability Score Improvement",
+            "category": "ASI",
+            "className": "Fighter",
+            "classLevel": 4.0,
+            "characterLevel": 4.0,
+            "description": "STR +1, DEX +1",
+            "statIncreases": {
+              "STR": 1.0,
+              "DEX": 1.0
+            }
+          }
+        ],
+        "hitDice": "5d10",
+        "id": "f6cf2940e592",
+        "speciesRules": 2024.0
+      }
+    ]
+  },
+  "customAssets": {
+    "format": "dnd-engine-homebrew",
+    "version": 1,
+    "items": [],
+    "weapons": [],
+    "armor": [],
+    "npcs": [],
+    "maps": [
+      {
+        "id": "db3d34f11fff",
+        "name": "DRK",
+        "width": 20.0,
+        "height": 15.0,
+        "notes": "",
+        "grid": {
+          "width": 20.0,
+          "height": 15.0,
+          "squareFeet": 5.0,
+          "floor": ["   SSSSSSSSSSSSSSSSS","   SSSSSSSSSSSSSSSSS","    SSSSSSSSSSSSSSSS","    WWWSSSSSSSSSSSSS","    WWWSSSSSSSSSSSSS","  SSWWWSSSSSSSSSSSSS","S SSWWWSSSSSSSSSSSSS","SSSSGGGGSSSSSSSSSSSS","SSSSGGGGSSSSSSSSSSSS","SSSSGGGGSSSSSSSSSSSS","SSSSSSSSSSSSSSSSSSSS","SSSSSSSSSSSSSSSSSSSS","SSSSSSSSSSSSSSSSSSSS","SSSSSSSSSSSSSSSSSSSS","SSSSSSSSSSSSSSSSSSSS"],
+          "hEdges": ["00000000000000000000","00000000000000000000","00000000000000000000","00000000000000000000","00000000000000000000","00000000000000000000","00000000000000000000","00001140000000000000","00000000000000000000","00000000000000000000","00000000000000000000","00000000000000000000","00000000000000000000","00000000000000000000","00000000000000000000","00000000000000000000"],
+          "vEdges": ["000000000000000000000","000000000000000000000","000000000000000000000","000010000000000000000","000010000000000000000","000010000000000000000","000011000000000000000","000000000000000000000","000000000000000000000","000000000000000000000","000000000000000000000","000000000000000000000","000000000000000000000","000000000000000000000","000000000000000000000"],
+          "pins": [],
+          "ambient": 0.0,
+          "light": ["..XXXXXXXXXXXXXXX...",".XXXXXXXXXXXXXXXX...","..XXXXXXXXXXXXXXX...","...XXXXXXXXXXXXXX...","..XXXXXXXXXXXXXXX...","..XXXXXXXXXXXXXXX...","..XXXXXXXXXXXXXXX...",".XXXXXXXXXXXXXXXX...",".XXXXXXXXXXXXXXXX...","..XXXXXXXXXXXXXXX...",".XXXXXXXXXXXXXXXX...","..XXXXXXXXXXXXXXX...","..XXXXXXXXXXXXXXX...","....................","...................."],
+          "torches": [
+            {
+              "x": 5.0,
+              "y": 3.0,
+              "ac": 15.0,
+              "hp": 5.0,
+              "maxHp": 5.0,
+              "lit": true
+            }
+          ]
+        },
+        "tags": ["HOMEBREW"],
+        "tokens": [
+          {
+            "uid": "2f14d1d8df1f",
+            "kind": "PC",
+            "refId": "0cd786d2102b",
+            "label": "Sylve",
+            "x": 7.0,
+            "y": 7.0,
+            "hp": 4.0,
+            "team": 0.0,
+            "init": 21.0,
+            "ammo": {},
+            "damageMods": {},
+            "dodging": false,
+            "reactionsPerRound": 1.0,
+            "reactionsUsed": 0.0,
+            "conditions": [],
+            "items": {
+              "Thieves' tools": 1.0,
+              "Bedroll": 2.0,
+              "Gaming set": 1.0,
+              "Pouch": 1.0,
+              "Traveler's clothes": 1.0,
+              "Quiver": 1.0,
+              "Backpack": 1.0,
+              "Mess kit": 1.0,
+              "Tinderbox": 1.0,
+              "Torch": 9.0,
+              "Rations": 10.0,
+              "Hempen rope": 50.0,
+              "Waterskin": 1.0
+            },
+            "hands": {
+              "main": "Dagger",
+              "off": "Dagger",
+              "twoHanded": false
+            },
+            "slots": [2.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+            "freeCasts": {
+              "Favored Enemy": 2.0
+            }
+          },
+          {
+            "uid": "d095db9f9621",
+            "kind": "PC",
+            "refId": "f6cf2940e592",
+            "label": "Garden",
+            "x": 6.0,
+            "y": 7.0,
+            "hp": 16.0,
+            "team": 1.0,
+            "init": 8.0,
+            "ammo": {},
+            "damageMods": {},
+            "dodging": false,
+            "reactionsPerRound": 1.0,
+            "reactionsUsed": 0.0,
+            "conditions": [],
+            "items": {
+              "Thieves' tools": 1.0,
+              "Crowbar": 1.0,
+              "Pouch": 2.0,
+              "Traveler's clothes": 1.0,
+              "Backpack": 1.0,
+              "Bedroll": 1.0,
+              "Mess kit": 1.0,
+              "Tinderbox": 1.0,
+              "Torch": 10.0,
+              "Rations": 10.0,
+              "Hempen rope": 50.0,
+              "Waterskin": 1.0
+            },
+            "hands": {
+              "main": "Daggers",
+              "off": "Daggers",
+              "twoHanded": false
+            },
+            "slots": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+            "freeCasts": {
+              "Speak with Animals": 3.0
+            }
+          }
+        ],
+        "teamNames": ["","","","","","","","","",""],
+        "combat": {
+          "round": 6.0,
+          "active": "2f14d1d8df1f",
+          "moveLeft": 30.0,
+          "attacksLeft": 0.0,
+          "bonusAttackUsed": true,
+          "actionUsed": true,
+          "attackAction": true,
+          "disengaged": false,
+          "order": ["2f14d1d8df1f","d095db9f9621"]
+        }
+      }
+    ],
+    "conditions": [],
+    "spells": [],
+    "lists": [],
+    "feats": [],
+    "backgrounds": [],
+    "species": [],
+    "classes": [
+      {
+        "id": "1769ee53a3fb",
+        "name": "Skirmisher",
+        "description": "An agile frontline class that relies on quick attacks to delay enemies. Great at flanking, recon, and stalling enemy advances.",
+        "template": "Martial",
+        "hitDie": "d10",
+        "primaryAbilities": ["DEX","INT"],
+        "weaponMasteries": 2.0,
+        "masteryWeapons": "Simple or Martial weapons",
+        "multiclass": {
+          "abilities": ["DEX"],
+          "mode": "All",
+          "min": 13.0
+        },
+        "packages": [
+          {
+            "name": "A",
+            "items": ["Studded leather armor","Shield","Rapier","Dagger (2)","Explorer's Pack"],
+            "gold": 11.0
+          },
+          {
+            "name": "B",
+            "items": ["Leather armor","Shield","Battleaxe","Javelin (4)","Dungeoneer's Pack"],
+            "gold": 15.0
+          },
+          {
+            "name": "C",
+            "items": [],
+            "gold": 125.0
+          }
+        ],
+        "savingThrows": ["DEX","INT"],
+        "skillChoices": ["Acrobatics","Investigation","Perception","Performance","Sleight of Hand","Stealth"],
+        "skillChoiceCount": 2.0,
+        "armorTraining": ["Light","Shields"],
+        "weaponProficiencies": ["Simple","Martial"],
+        "toolProficiencies": [],
+        "toolChoices": [],
+        "spellcaster": false,
+        "casterType": "Prepared",
+        "spellcastingAbility": "INT",
+        "slotProgression": "Half",
+        "cantripTable": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+        "preparedTable": [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+        "spellbookStart": 6.0,
+        "spellbookPerLevel": 2.0,
+        "features": [
+          {
+            "level": 1.0,
+            "name": "Weapon Mastery",
+            "description": "You can use the mastery properties of two kinds of weapons you're proficient with. Pick them on the sheet's Weapon Mastery card.",
+            "uses": {
+              "limited": false
+            },
+            "duration": {
+              "type": "Permanent / Passive",
+              "concentration": false,
+              "endsEarly": false
+            },
+            "activations": [
+              {
+                "type": "Passive"
+              }
+            ],
+            "magical": false,
+            "condition": [],
+            "effects": []
+          },
+          {
+            "level": 1.0,
+            "name": "Fleetfoot",
+            "description": "Base movement is increased by 10 feet.",
+            "uses": {
+              "limited": false
+            },
+            "duration": {
+              "type": "Permanent / Passive",
+              "concentration": false,
+              "endsEarly": false
+            },
+            "activations": [
+              {
+                "type": "Passive"
+              }
+            ],
+            "magical": false,
+            "condition": [],
+            "effects": [
+              {
+                "type": "Modify Speed",
+                "values": ["Walking Speed","Flying Speed","Swimming Speed","Climbing Speed","Burrowing Speed"],
+                "amount": {
+                  "kind": "Fixed number",
+                  "value": 10.0
+                },
+                "who": {
+                  "values": ["Self"]
+                },
+                "targeting": {
+                  "mode": "Automatic / No Save",
+                  "max": 0.0,
+                  "range": 0.0
+                },
+                "duration": "Same as Feature"
+              }
+            ]
+          },
+          {
+            "level": 1.0,
+            "name": "Precise Momentum",
+            "description": "If you move at least 15 feet in a straight line immediately before making a melee weapon attack against a creature on the same turn, you can use a Bonus Action before you roll to add 1d4 to the attack roll in addition to any other modifiers. If the attack hits, it deals an extra 1d6 damage.",
+            "uses": {
+              "limited": false
+            },
+            "duration": {
+              "type": "Permanent / Passive",
+              "concentration": false,
+              "endsEarly": false
+            },
+            "activations": [
+              {
+                "type": "Passive"
+              },
+              {
+                "type": "Roll to Hit",
+                "timing": "Middle of",
+                "who": {
+                  "values": ["Self"]
+                }
+              }
+            ],
+            "magical": false,
+            "condition": [
+              {
+                "op": "AND"
+              },
+              {
+                "type": "Preceded By",
+                "prior": [
+                  {
+                    "type": "Movement / Position",
+                    "values": ["Moved in a Straight Line"],
+                    "subNums": {
+                      "Moved in a Straight Line": 15.0
+                    },
+                    "subCmps": {
+                      "Moved in a Straight Line": ">="
+                    },
+                    "who": {
+                      "values": ["Self"]
+                    }
+                  }
+                ],
+                "interruptedBy": [
+                  {
+                    "type": "Actions Taken This Turn",
+                    "values": ["Attack","Dash","Disengage","Dodge","Magic","Movement"],
+                    "subNums": {
+                      "Movement": 0.0
+                    },
+                    "subCmps": {
+                      "Movement": ">"
+                    },
+                    "who": {
+                      "values": ["Self"]
+                    }
+                  },
+                  {
+                    "type": "Event Since Your Last Turn",
+                    "values": ["Took Damage"],
+                    "who": {
+                      "values": ["Self"]
+                    }
+                  }
+                ]
+              }
+            ],
+            "effects": [
+              {
+                "type": "Modify Roll / DC",
+                "values": ["Attack Roll"],
+                "subs": {
+                  "Attack Roll": ["Strength (STR)","Dexterity (DEX)","Constitution (CON)","Intelligence (INT)","Wisdom (WIS)","Charisma (CHA)"]
+                },
+                "dice": {
+                  "count": {
+                    "kind": "Fixed number",
+                    "value": 1.0
+                  },
+                  "die": {
+                    "kind": "Fixed number",
+                    "value": 4.0
+                  }
+                },
+                "applies": "On the roll itself",
+                "who": {
+                  "values": ["Self"]
+                },
+                "targeting": {
+                  "mode": "Automatic / No Save",
+                  "max": 0.0,
+                  "range": 0.0
+                },
+                "duration": "Instantaneous"
+              },
+              {
+                "type": "Modify Roll / DC",
+                "values": ["Damage Roll"],
+                "subs": {
+                  "Damage Roll": ["Strength (STR)","Dexterity (DEX)","Constitution (CON)","Intelligence (INT)","Wisdom (WIS)","Charisma (CHA)"]
+                },
+                "dice": {
+                  "count": {
+                    "kind": "By class level",
+                    "table": [1.0,1.0,1.0,1.0,2.0,2.0,2.0,2.0,2.0,2.0,3.0,3.0,3.0,3.0,3.0,3.0,4.0,4.0,4.0,4.0]
+                  },
+                  "die": {
+                    "kind": "Fixed number",
+                    "value": 6.0
+                  }
+                },
+                "applies": "On the roll itself",
+                "who": {
+                  "values": ["Self"]
+                },
+                "targeting": {
+                  "mode": "Automatic / No Save",
+                  "max": 0.0,
+                  "range": 0.0
+                },
+                "duration": "Instantaneous"
+              }
+            ]
+          },
+          {
+            "level": 3.0,
+            "kind": "Subclass Choice",
+            "name": "Subclass",
+            "description": "You choose a subclass. Its features are gained at the levels it lists.",
+            "activation": "Passive"
+          },
+          {
+            "level": 4.0,
+            "kind": "ASI / Feat",
+            "name": "Ability Score Improvement",
+            "description": "Increase one ability score by 2 or two scores by 1 (max 20), or take a feat you qualify for.",
+            "activation": "Passive"
+          },
+          {
+            "level": 8.0,
+            "kind": "ASI / Feat",
+            "name": "Ability Score Improvement",
+            "description": "Increase one ability score by 2 or two scores by 1 (max 20), or take a feat you qualify for.",
+            "activation": "Passive"
+          },
+          {
+            "level": 12.0,
+            "kind": "ASI / Feat",
+            "name": "Ability Score Improvement",
+            "description": "Increase one ability score by 2 or two scores by 1 (max 20), or take a feat you qualify for.",
+            "activation": "Passive"
+          },
+          {
+            "level": 16.0,
+            "kind": "ASI / Feat",
+            "name": "Ability Score Improvement",
+            "description": "Increase one ability score by 2 or two scores by 1 (max 20), or take a feat you qualify for.",
+            "activation": "Passive"
+          },
+          {
+            "level": 19.0,
+            "kind": "ASI / Feat",
+            "name": "Epic Boon",
+            "description": "You gain an Epic Boon feat or another feat of your choice.",
+            "activation": "Passive",
+            "epic": true
+          }
+        ],
+        "subclasses": [
+          {
+            "id": "a18eee3a2927",
+            "name": "Vanguard",
+            "description": "You devote yourself to protection. You gain proficiency with Medium armor as well as the Steel Feet ability.",
+            "features": [],
+            "spellcaster": true,
+            "casterType": "Learned",
+            "spellcastingAbility": "INT",
+            "slotProgression": "Full",
+            "cantripTable": [0.0,0.0,2.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+            "preparedTable": [0.0,0.0,3.0,5.0,6.0,6.0,7.0,7.0,9.0,9.0,10.0,10.0,11.0,11.0,12.0,12.0,14.0,14.0,15.0,15.0],
+            "spellbookStart": 6.0,
+            "spellbookPerLevel": 2.0
+          }
+        ],
+        "tags": ["HOMEBREW"],
+        "resources": []
+      }
+    ],
+    "subclasses": [],
+    "tagSettings": {
+      "disabled": [],
+      "customTags": [],
+      "builtinTags": {}
+    }
+  }
+}

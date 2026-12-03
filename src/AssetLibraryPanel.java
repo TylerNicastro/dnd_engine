@@ -2397,7 +2397,7 @@ private FieldUI buildFieldUI(CustomAssets.Field f, Object current) {
                 none.setForeground(App.TEXT_MUTED);
                 grid.add(none);
             }
-            JPanel wrap = new JPanel(new BorderLayout()) { @Override public Dimension getMaximumSize() { return new Dimension(760, getPreferredSize().height); } };
+            JPanel wrap = new JPanel(new BorderLayout()) { @Override public Dimension getMaximumSize() { return new Dimension(UiZoom.wide(760), getPreferredSize().height); } };
             wrap.setOpaque(false);
             wrap.add(grid, BorderLayout.WEST);
             return ui(wrap, () -> {
@@ -2557,7 +2557,7 @@ private static FieldUI spellListUI(CustomAssets.Field f, List<String> current) {
     add.add(addB);
     box.add(chips);
     box.add(add);
-    JPanel wrap = new JPanel(new BorderLayout()) { @Override public Dimension getMaximumSize() { return new Dimension(760, getPreferredSize().height); } };
+    JPanel wrap = new JPanel(new BorderLayout()) { @Override public Dimension getMaximumSize() { return new Dimension(UiZoom.wide(760), getPreferredSize().height); } };
     wrap.setOpaque(false);
     wrap.add(box, BorderLayout.WEST);
     return ui(wrap, () -> new ArrayList<Object>(picked));
@@ -2651,7 +2651,7 @@ private static FieldUI tagsUI(Object current) {
     newRow.add(add);
     newRow.add(err);
 
-    JPanel wrap = new JPanel() { @Override public Dimension getMaximumSize() { return new Dimension(760, getPreferredSize().height); } };
+    JPanel wrap = new JPanel() { @Override public Dimension getMaximumSize() { return new Dimension(UiZoom.wide(760), getPreferredSize().height); } };
     wrap.setLayout(new BoxLayout(wrap, BoxLayout.Y_AXIS));
     wrap.setOpaque(false);
     wrap.add(chips);

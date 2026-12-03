@@ -12,8 +12,9 @@ import java.util.function.Supplier;
 // The Asset Library's class editor (CustomAssets.CLASSES; the JSON is documented in ClassData).
 //  1. A new class starts by picking a template: Full Caster, Half Caster or Martial (Magic defaults and a skeleton of abilities).
 //  2. Tabs: Base (name, description, hit die, Weapon Mastery, multiclass requirement, starting packages with their GP worth),
-//     Proficiencies (saves, skill options, armor, weapons with tag search, tools and tool choices), Magic (spellcasting on/off,
-//     Prepared / Learned / Spellbook, ability, slot progression, per-level tables), Class Resources (value / dice trackers that
+//     Proficiencies (saves, skill options, armor, weapons with tag search, tools and tool choices), Magic (MagicEditor: spellcasting
+//     on/off, caster type, ability, focus, rituals, slot progression incl. Custom / Pact tables, per-level cantrips / prepared /
+//     replacements, and the spell lists unlocked at each level), Class Resources (value / dice trackers that
 //     abilities spend, FeatureRows.ResourcesUI), Levels (abilities at each level 1-20) and Subclasses (only once the Levels
 //     tab has a Subclass Choice; each subclass can have its own spellcasting and resources).
 // Only names and descriptions are typed; everything else is a dropdown, checklist, spinner or button. Tabs are built the
@@ -26,7 +27,6 @@ interface Host {
     void done(String status);       // back to the list, with a status line
 }
 
-private static final Color CARD = App.SHEET_CARD, ROW = App.SHEET_ROW_ALT;
 static final String TAB_BASE = "Base", TAB_PROF = "Proficiencies", TAB_MAGIC = "Magic", TAB_RES = "Class Resources", TAB_LEVELS = "Levels",
         TAB_SUBS = "Subclasses";
 
@@ -64,7 +64,7 @@ static void openNew(Host host) {
     for (String[] tp : t) {
         JPanel card = new JPanel();
         card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.setBackground(CARD);
+        card.setBackground(App.SHEET_CARD);
         card.setBorder(BorderFactory.createCompoundBorder(new LineBorder(App.SHEET_BORDER, 1, true), new EmptyBorder(18, 18, 18, 18)));
         JLabel icon = new JLabel(tp[1]);
         icon.setForeground(App.GOLD);
@@ -123,6 +123,7 @@ private ClassEditor(Host host, Map<String, Object> existing, boolean isNew, bool
     this.a = CustomAssets.deepCopy(existing);
     a.remove("draftSaved");
     ClassData.migrate(a);
+    ClassData.moveListAbilities(a); // spell lists are edited in the Magic tab (and each subclass's Spellcasting section)
     if (!(a.get("subclasses") instanceof List)) a.put("subclasses", new ArrayList<>());
     if (!(a.get("packages") instanceof List)) a.put("packages", new ArrayList<>());
 
@@ -397,7 +398,7 @@ private static final class Pkg {
         gold = AssetLibraryPanel.spinner(CustomAssets.intVal(m, "gold", 0), 0, 100000);
         gold.setPreferredSize(new Dimension(90, 30));
         gold.addChangeListener(e -> refresh());
-        card.setBackground(CARD);
+        card.setBackground(App.SHEET_CARD);
         card.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createCompoundBorder(new LineBorder(App.SHEET_BORDER, 1, true), BorderFactory.createMatteBorder(0, 3, 0, 0, App.GOLD)),
                 new EmptyBorder(8, 12, 8, 10)));
@@ -442,7 +443,7 @@ private static final class Pkg {
             int c = en.getValue();
             double unit = GameData.costGp(n);
             JPanel r = new JPanel(new BorderLayout(8, 0));
-            r.setBackground(ROW);
+            r.setBackground(App.SHEET_ROW_ALT);
             r.setBorder(new EmptyBorder(3, 8, 3, 4));
             r.setMaximumSize(new Dimension(690, 32));
             r.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -605,7 +606,7 @@ static void showItemPicker(Component anchor, java.util.function.BiConsumer<Strin
             if (!q.isEmpty() && !(c.name + " " + c.category + " " + String.join(" ", c.tags)).toLowerCase().contains(q)) continue;
             if (shown++ >= 150) break;
             JPanel r = new JPanel(new BorderLayout(8, 0));
-            r.setBackground(ROW);
+            r.setBackground(App.SHEET_ROW_ALT);
             r.setBorder(new EmptyBorder(4, 8, 4, 6));
             r.setMaximumSize(new Dimension(600, 34));
             r.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -882,122 +883,21 @@ static void showListPicker(Component anchor, String title, List<String> options,
 // ===============================================================
 // Magic
 // ===============================================================
-// Spellcasting controls for a class or a subclass (writes into `target` when collected)
-private static final class MagicUI {
-    final JPanel panel = column();
-    final JCheckBox on;
-    final JComboBox<String> type = combo(ClassData.CASTER_TYPES), ability = combo("INT", "WIS", "CHA"), progression = combo(ClassData.PROGRESSIONS);
-    final JSpinner[] cantrips = new JSpinner[20], prepared = new JSpinner[20];
-    final JSpinner bookStart, bookPer;
-    final JPanel bookRow;
-
-    MagicUI(Map<String, Object> src, String onLabel, String template) {
-        on = check(onLabel);
-        on.setSelected(CustomAssets.bool(src, "spellcaster"));
-        type.setSelectedItem(CustomAssets.str(src, "casterType").isEmpty() ? SpellData.PREPARED : CustomAssets.str(src, "casterType"));
-        ability.setSelectedItem(CustomAssets.str(src, "spellcastingAbility").isEmpty() ? "INT" : CustomAssets.str(src, "spellcastingAbility"));
-        progression.setSelectedItem(CustomAssets.str(src, "slotProgression").isEmpty() ? ClassData.P_FULL : CustomAssets.str(src, "slotProgression"));
-        int[] ct = ClassData.table(src, "cantripTable", ClassData.NONE), pt = ClassData.table(src, "preparedTable", ClassData.NONE);
-        JPanel grid = new JPanel(new GridLayout(6, 10, 3, 2));
-        grid.setOpaque(false);
-        for (int i = 0; i < 20; i++) {
-            cantrips[i] = AssetLibraryPanel.spinner(ct[i], 0, 30);
-            prepared[i] = AssetLibraryPanel.spinner(pt[i], 0, 60);
-            cantrips[i].setPreferredSize(new Dimension(54, 26));
-            prepared[i].setPreferredSize(new Dimension(54, 26));
-            cantrips[i].setToolTipText("Cantrips known at class level " + (i + 1));
-            prepared[i].setToolTipText("Prepared / known spells at class level " + (i + 1));
-        }
-        for (int half = 0; half < 2; half++) {
-            for (int c = 0; c < 10; c++) {
-                JLabel l = new JLabel("Lv " + (half * 10 + c + 1), SwingConstants.CENTER);
-                l.setForeground(App.TEXT_MUTED);
-                l.setFont(new Font("SansSerif", Font.PLAIN, 10));
-                grid.add(l);
-            }
-            for (int c = 0; c < 10; c++) grid.add(cantrips[half * 10 + c]);
-            for (int c = 0; c < 10; c++) grid.add(prepared[half * 10 + c]);
-        }
-        grid.setAlignmentX(Component.LEFT_ALIGNMENT);
-        bookStart = AssetLibraryPanel.spinner(CustomAssets.intVal(src, "spellbookStart", 6), 0, 30);
-        bookPer = AssetLibraryPanel.spinner(CustomAssets.intVal(src, "spellbookPerLevel", 2), 0, 10);
-        bookRow = row(muted("Spellbook: spells at level 1"), bookStart, muted("then per level"), bookPer);
-        JPanel details = column();
-        details.add(row(muted("Caster type"), type, help("Prepared: change prepared spells after a Long Rest (Cleric, Druid, Paladin). "
-                + "Learned: change only when gaining a level (Bard, Sorcerer, Warlock). Spellbook: learn spells into a book and prepare from it (Wizard).")));
-        details.add(row(muted("Spellcasting ability"), ability));
-        details.add(row(muted("Spell slot progression"), progression, help("Full: slots up to level 9 (Wizard). Half: up to level 5, round up (Paladin). "
-                + "Third: up to level 4 (Eldritch Knight). Pact Magic: a few slots of your highest level that return on a Short Rest (Warlock).")));
-        details.add(bookRow);
-        details.add(caption("Per level: cantrips known (first row) and prepared / known spells (second row)"));
-        details.add(grid);
-        JButton reset = Tokens.smallButton("Reset tables to the " + (template.isEmpty() ? "template" : template) + " defaults", "Put the template's numbers back");
-        reset.addActionListener(e -> {
-            Map<String, Object> d = new LinkedHashMap<>();
-            ClassData.applyMagicTemplate(d, template.isEmpty() ? ClassData.T_FULL : template);
-            int[] dc = ClassData.table(d, "cantripTable", ClassData.NONE), dp = ClassData.table(d, "preparedTable", ClassData.NONE);
-            for (int i = 0; i < 20; i++) {
-                cantrips[i].setValue(dc[i]);
-                prepared[i].setValue(dp[i]);
-            }
-        });
-        details.add(row(reset));
-        panel.add(row(on));
-        panel.add(details);
-        Runnable sync = () -> {
-            setEnabledDeep(details, on.isSelected());
-            bookRow.setVisible(SpellData.SPELLBOOK.equals(type.getSelectedItem()));
-            panel.revalidate();
-        };
-        on.addActionListener(e -> sync.run());
-        type.addActionListener(e -> sync.run());
-        sync.run();
-    }
-
-    void write(Map<String, Object> out) {
-        out.put("spellcaster", on.isSelected());
-        out.put("casterType", String.valueOf(type.getSelectedItem()));
-        out.put("spellcastingAbility", String.valueOf(ability.getSelectedItem()));
-        out.put("slotProgression", String.valueOf(progression.getSelectedItem()));
-        List<Object> ct = new ArrayList<>(), pt = new ArrayList<>();
-        for (int i = 0; i < 20; i++) {
-            ct.add(cantrips[i].getValue());
-            pt.add(prepared[i].getValue());
-        }
-        out.put("cantripTable", ct);
-        out.put("preparedTable", pt);
-        out.put("spellbookStart", bookStart.getValue());
-        out.put("spellbookPerLevel", bookPer.getValue());
-    }
-}
-
-private static void setEnabledDeep(Component c, boolean on) {
-    c.setEnabled(on);
-    if (c instanceof Container) for (Component k : ((Container) c).getComponents()) setEnabledDeep(k, on);
-}
+private MagicEditor.SpellListsUI listsUI;
 
 private JComponent buildMagic() {
     JPanel form = column();
     form.setName(TAB_MAGIC);
-    MagicUI m = new MagicUI(a, "This class casts spells", CustomAssets.str(a, "template"));
-    form.add(field("Spellcasting", m.panel, "Martial classes start with this off and casters with it on; either can be switched."));
+    MagicEditor.UI m = new MagicEditor.UI(a, "This class casts spells", CustomAssets.str(a, "template"));
+    form.add(field("Spellcasting", m.panel, "Martial classes start with this off and casters with it on; either can be switched. "
+            + "Everything here is used by the creation wizard, level up, the character sheet and Combat."));
     form.add(section("Spell lists"));
-    form.add(muted("<html><div style='width:580px'>The spells this class can choose from come from <b>Magic List Unlock</b> abilities in the Levels tab "
-            + "(a list from the Asset Library's Lists category). Subclass lists (always prepared) go on the subclass's abilities.</div></html>"));
-    JPanel unlocks = column();
-    for (ClassFeatures.Feature f : featuresNow()) {
-        if (!f.isKind(ClassFeatures.K_LIST)) continue;
-        JLabel l = new JLabel("• Level " + f.level + ": " + f.name + " — " + (f.list.isEmpty() ? "spells tagged with this class" : f.list) + " (" + f.listMode + ")");
-        l.setForeground(App.TEXT_LIGHT);
-        l.setFont(new Font("SansSerif", Font.PLAIN, 13));
-        unlocks.add(l);
-    }
-    if (unlocks.getComponentCount() == 0) unlocks.add(muted("No Magic List Unlock yet: the class uses spells tagged with its name."));
-    form.add(unlocks);
-    JButton toLevels = Tokens.smallButton("Open the Levels tab", "Add or change Magic List Unlock abilities");
-    toLevels.addActionListener(e -> showTab(TAB_LEVELS));
-    form.add(row(toLevels));
-    collectors.put(TAB_MAGIC, () -> m.write(a));
+    listsUI = new MagicEditor.SpellListsUI(CustomAssets.entries(a, "spellLists"), false);
+    form.add(listsUI.panel);
+    collectors.put(TAB_MAGIC, () -> {
+        m.write(a);
+        a.put("spellLists", listsUI.read());
+    });
     return form;
 }
 
@@ -1047,8 +947,8 @@ private List<String> resourceNamesNow() {
 private JComponent buildLevels() {
     JPanel form = column();
     form.add(muted("<html><div style='width:580px'>Add as many abilities as you like at each level with <b>+ Add ability</b>: a <b>Feature</b> built from rows (uses, duration, activations, condition, effects), "
-            + "an <b>ASI / Feat</b>, a <b>Magic List Unlock</b> (spells to choose from, always prepared, or Mystic Arcanum style) or the <b>Subclass Choice</b> "
-            + "(which adds the Subclasses tab). Click Edit on a card to change its rules.</div></html>"));
+            + "an <b>ASI / Feat</b> or the <b>Subclass Choice</b> (which adds the Subclasses tab). Click Edit on a card to change its rules. "
+            + "Spell lists (spells to choose from, always prepared, Mystic Arcanum) are set in the <b>Magic</b> tab.</div></html>"));
     form.add(Box.createRigidArea(new Dimension(0, 8)));
     levelsUI = FeatureEditor.buildLevels(CustomAssets.entries(a, "features"), this::refreshSubclassTab);
     levelsUI.component.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -1134,7 +1034,8 @@ private final class SubCard {
     final Supplier<List<String>> classNames;
     Consumer<Map<String, Object>> onDuplicate;
     JTextArea desc;
-    MagicUI magic;
+    MagicEditor.UI magic;
+    MagicEditor.SpellListsUI lists;
     FeatureRows.ResourcesUI resources;
     FeatureEditor.UI feats;
     boolean builtBody;
@@ -1143,7 +1044,7 @@ private final class SubCard {
         this.orig = m;
         this.classNames = classNames;
         this.onDuplicate = onDuplicate;
-        panel.setBackground(CARD);
+        panel.setBackground(App.SHEET_CARD);
         panel.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createCompoundBorder(new LineBorder(App.SHEET_BORDER, 1, true), BorderFactory.createMatteBorder(0, 4, 0, 0, new Color(110, 190, 120))),
                 new EmptyBorder(10, 12, 10, 10)));
@@ -1189,8 +1090,11 @@ private final class SubCard {
         JScrollPane ds = AssetLibraryPanel.areaScroll(desc, 680);
         ds.setAlignmentX(Component.LEFT_ALIGNMENT);
         b.add(ds);
+        b.add(caption("Spell lists (subclass spells, always prepared, or lists to choose from)"));
+        lists = new MagicEditor.SpellListsUI(CustomAssets.entries(orig, "spellLists"), true);
+        b.add(lists.panel);
         b.add(caption("Spellcasting (optional)"));
-        magic = new MagicUI(orig, "This subclass has its own spellcasting (third casters like the Eldritch Knight)", ClassData.T_HALF);
+        magic = new MagicEditor.UI(orig, "This subclass has its own spellcasting (third casters like the Eldritch Knight)", ClassData.T_HALF);
         b.add(magic.panel);
         b.add(caption("Resources (optional: trackers only this subclass has, like Superiority Dice)"));
         resources = new FeatureRows.ResourcesUI(CustomAssets.entries(orig, "resources"));
@@ -1210,9 +1114,10 @@ private final class SubCard {
         if (builtBody) {
             out.put("description", desc.getText().trim());
             magic.write(out);
-            if (!magic.on.isSelected()) {
-                for (String k : new String[]{"casterType", "spellcastingAbility", "slotProgression", "cantripTable", "preparedTable", "spellbookStart", "spellbookPerLevel"}) out.remove(k);
-            }
+            if (!magic.on.isSelected()) for (String k : ClassData.MAGIC_KEYS) out.remove(k);
+            List<Object> sl = lists.read();
+            if (sl.isEmpty()) out.remove("spellLists");
+            else out.put("spellLists", sl);
             out.put("features", feats.value.get());
             List<Object> res = resources.read();
             if (res.isEmpty()) out.remove("resources");
@@ -1333,7 +1238,7 @@ static JPanel chips(List<String> options, Set<String> selected, int cols, Runnab
     for (String o : options) grid.add(toggleChip(o, selected, onChange));
     JPanel wrap = new JPanel(new BorderLayout()) {
         @Override
-        public Dimension getMaximumSize() { return new Dimension(760, getPreferredSize().height); }
+        public Dimension getMaximumSize() { return new Dimension(UiZoom.wide(760), getPreferredSize().height); }
     };
     wrap.setOpaque(false);
     wrap.setAlignmentX(Component.LEFT_ALIGNMENT);

@@ -43,5 +43,6 @@ A high-level overview of what's still missing for a complete D&D session. Rough 
 - **Wider undo**: attacks and spells can already be undone from the roll overlay. Extend undo to movement, manual damage and ended turns.
 - **Automated tests** for rules logic (damage, AC, spell slots, level up / down).
 - **Accessibility**: keyboard navigation, scalable fonts, colour-blind-friendly team colours.
+- **Light color theme**: Settings has seven dark themes. A light one needs the colors still written as literals (combat board, chips, some HTML labels) moved to the palette first.
 - **Tutorial / first-run walkthrough** and in-app help.
 - **Performance** on large maps and in the browser build.

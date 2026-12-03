@@ -32,6 +32,8 @@
       "preparedTable": [2,3,4,5,6,6,7,7,9,9,10,10,11,11,12,12,14,14,15,15],
       "spellbookStart": 6,
       "spellbookPerLevel": 2,
+      "spellcastingFocus": "Artisan's Tools",
+      "ritualCasting": "Prepared Ritual spells",
       "features": [
         {
           "level": 1,
@@ -53,14 +55,6 @@
           "magical": false,
           "condition": [],
           "effects": []
-        },
-        {
-          "level": 1,
-          "name": "Artificer Spell List",
-          "description": "The spells you can prepare come from the Artificer spell list.",
-          "kind": "Magic List Unlock",
-          "list": "Artificer Spell List",
-          "listMode": "Spells it can choose from"
         },
         {
           "level": 1,
@@ -372,14 +366,6 @@
             },
             {
               "level": 3,
-              "name": "Alchemist Spells",
-              "description": "You always have the Alchemist spells prepared once you reach the Artificer levels that let you cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Alchemist Spells",
-              "listMode": "Always prepared"
-            },
-            {
-              "level": 3,
               "name": "Experimental Elixir",
               "description": "When you finish a Long Rest, you produce magic elixirs in empty flasks (two at level 3, three at 9, four at 15). Each has a random or chosen effect when drunk: Healing, Swiftness, Resilience, Boldness, Flight or Transformation. You can also expend a spell slot to make another.",
               "uses": {
@@ -485,6 +471,15 @@
                 }
               ]
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Alchemist Spells",
+              "description": "You always have the Alchemist spells prepared once you reach the Artificer levels that let you cast them.",
+              "list": "Alchemist Spells",
+              "listMode": "Always prepared"
+            }
           ]
         },
         {
@@ -532,14 +527,6 @@
                   "duration": "Same as Feature"
                 }
               ]
-            },
-            {
-              "level": 3,
-              "name": "Armorer Spells",
-              "description": "You always have the Armorer spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Armorer Spells",
-              "listMode": "Always prepared"
             },
             {
               "level": 3,
@@ -728,6 +715,15 @@
               "condition": [],
               "effects": []
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Armorer Spells",
+              "description": "You always have the Armorer spells prepared once you can cast them.",
+              "list": "Armorer Spells",
+              "listMode": "Always prepared"
+            }
           ]
         },
         {
@@ -767,14 +763,6 @@
                   "duration": "Same as Feature"
                 }
               ]
-            },
-            {
-              "level": 3,
-              "name": "Artillerist Spells",
-              "description": "You always have the Artillerist spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Artillerist Spells",
-              "listMode": "Always prepared"
             },
             {
               "level": 3,
@@ -871,6 +859,15 @@
               "condition": [],
               "effects": []
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Artillerist Spells",
+              "description": "You always have the Artillerist spells prepared once you can cast them.",
+              "list": "Artillerist Spells",
+              "listMode": "Always prepared"
+            }
           ]
         },
         {
@@ -910,14 +907,6 @@
                   "duration": "Same as Feature"
                 }
               ]
-            },
-            {
-              "level": 3,
-              "name": "Battle Smith Spells",
-              "description": "You always have the Battle Smith spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Battle Smith Spells",
-              "listMode": "Always prepared"
             },
             {
               "level": 3,
@@ -1079,6 +1068,15 @@
               "condition": [],
               "effects": []
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Battle Smith Spells",
+              "description": "You always have the Battle Smith spells prepared once you can cast them.",
+              "list": "Battle Smith Spells",
+              "listMode": "Always prepared"
+            }
           ]
         },
         {
@@ -1118,14 +1116,6 @@
                   "duration": "Same as Feature"
                 }
               ]
-            },
-            {
-              "level": 3,
-              "name": "Cartographer Spells",
-              "description": "You always have the Cartographer spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Cartographer Spells",
-              "listMode": "Always prepared"
             },
             {
               "level": 3,
@@ -1243,6 +1233,15 @@
               "condition": [],
               "effects": []
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Cartographer Spells",
+              "description": "You always have the Cartographer spells prepared once you can cast them.",
+              "list": "Cartographer Spells",
+              "listMode": "Always prepared"
+            }
           ]
         }
       ],
@@ -1262,6 +1261,15 @@
           "name": "B",
           "items": [],
           "gold": 150
+        }
+      ],
+      "spellLists": [
+        {
+          "level": 1,
+          "name": "Artificer Spell List",
+          "description": "The spells you can prepare come from the Artificer spell list.",
+          "list": "Artificer Spell List",
+          "listMode": "Spells it can choose from"
         }
       ]
     },
@@ -2140,14 +2148,6 @@
           "features": [
             {
               "level": 3,
-              "name": "Animal Speaker",
-              "description": "You can cast Beast Sense and Speak with Animals, but only as Rituals (Commune with Nature joins them at level 10). Wisdom is your spellcasting ability for them.",
-              "kind": "Magic List Unlock",
-              "list": "Wild Heart Spells",
-              "listMode": "Always prepared"
-            },
-            {
-              "level": 3,
               "name": "Rage of the Wilds",
               "description": "Whenever you activate your Rage, you gain one of these options of your choice.",
               "uses": {
@@ -2449,6 +2449,15 @@
                   }
                 ]
               }
+            }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Animal Speaker",
+              "description": "You can cast Beast Sense and Speak with Animals, but only as Rituals (Commune with Nature joins them at level 10). Wisdom is your spellcasting ability for them.",
+              "list": "Wild Heart Spells",
+              "listMode": "Always prepared"
             }
           ]
         },
@@ -2839,6 +2848,8 @@
       "preparedTable": [4,5,6,7,9,10,11,12,14,15,16,16,17,17,18,18,19,20,21,22],
       "spellbookStart": 6,
       "spellbookPerLevel": 2,
+      "spellcastingFocus": "Musical Instrument",
+      "ritualCasting": "Prepared Ritual spells",
       "resources": [
         {
           "name": "Bardic Inspiration Dice",
@@ -2932,14 +2943,6 @@
           "magical": false,
           "condition": [],
           "effects": []
-        },
-        {
-          "level": 1,
-          "name": "Bard Spell List",
-          "description": "The spells you can prepare come from the Bard spell list.",
-          "kind": "Magic List Unlock",
-          "list": "Bard Spell List",
-          "listMode": "Spells it can choose from"
         },
         {
           "level": 2,
@@ -3115,30 +3118,6 @@
           "effects": []
         },
         {
-          "level": 10,
-          "name": "Magical Secrets",
-          "description": "You've learned secrets from various magical traditions: you can choose spells from the Cleric, Druid and Wizard spell lists as well as the Bard's, and they count as Bard spells for you.",
-          "kind": "Magic List Unlock",
-          "list": "Cleric Spell List",
-          "listMode": "Spells it can choose from"
-        },
-        {
-          "level": 10,
-          "name": "Magical Secrets (Druid)",
-          "description": "The Druid spell list is open to you (Magical Secrets).",
-          "kind": "Magic List Unlock",
-          "list": "Druid Spell List",
-          "listMode": "Spells it can choose from"
-        },
-        {
-          "level": 10,
-          "name": "Magical Secrets (Wizard)",
-          "description": "The Wizard spell list is open to you (Magical Secrets).",
-          "kind": "Magic List Unlock",
-          "list": "Wizard Spell List",
-          "listMode": "Spells it can choose from"
-        },
-        {
           "level": 18,
           "name": "Superior Inspiration",
           "description": "When you roll Initiative, you regain expended uses of Bardic Inspiration until you have two if you have fewer than that.",
@@ -3158,14 +3137,6 @@
           "magical": false,
           "condition": [],
           "effects": []
-        },
-        {
-          "level": 20,
-          "name": "Words of Creation",
-          "description": "You always have Power Word Heal and Power Word Kill prepared. When you cast either, you can target a second creature within 10 feet of the first.",
-          "kind": "Magic List Unlock",
-          "list": "Words of Creation",
-          "listMode": "Always prepared"
         }
       ],
       "subclasses": [
@@ -3288,14 +3259,6 @@
           "features": [
             {
               "level": 3,
-              "name": "Beguiling Magic",
-              "description": "You always have Charm Person and Mirror Image prepared (and Command from level 6). After you cast an Enchantment or Illusion spell, you can force a creature within 60 feet to make a Wisdom save or be Charmed or Frightened for 1 minute (once per Long Rest, or spend Bardic Inspiration).",
-              "kind": "Magic List Unlock",
-              "list": "Glamour Spells",
-              "listMode": "Always prepared"
-            },
-            {
-              "level": 3,
               "name": "Mantle of Inspiration",
               "description": "As a Bonus Action, expend a use of Bardic Inspiration: up to your Charisma modifier creatures within 60 feet each gain Temporary Hit Points equal to two rolls of your Bardic die and can move up to their Speed without provoking Opportunity Attacks.",
               "uses": {
@@ -3388,6 +3351,15 @@
               "magical": false,
               "condition": [],
               "effects": []
+            }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Beguiling Magic",
+              "description": "You always have Charm Person and Mirror Image prepared (and Command from level 6). After you cast an Enchantment or Illusion spell, you can force a creature within 60 feet to make a Wisdom save or be Charmed or Frightened for 1 minute (once per Long Rest, or spend Bardic Inspiration).",
+              "list": "Glamour Spells",
+              "listMode": "Always prepared"
             }
           ]
         },
@@ -3643,6 +3615,43 @@
           "items": [],
           "gold": 90
         }
+      ],
+      "spellLists": [
+        {
+          "level": 1,
+          "name": "Bard Spell List",
+          "description": "The spells you can prepare come from the Bard spell list.",
+          "list": "Bard Spell List",
+          "listMode": "Spells it can choose from"
+        },
+        {
+          "level": 10,
+          "name": "Magical Secrets",
+          "description": "You've learned secrets from various magical traditions: you can choose spells from the Cleric, Druid and Wizard spell lists as well as the Bard's, and they count as Bard spells for you.",
+          "list": "Cleric Spell List",
+          "listMode": "Spells it can choose from"
+        },
+        {
+          "level": 10,
+          "name": "Magical Secrets (Druid)",
+          "description": "The Druid spell list is open to you (Magical Secrets).",
+          "list": "Druid Spell List",
+          "listMode": "Spells it can choose from"
+        },
+        {
+          "level": 10,
+          "name": "Magical Secrets (Wizard)",
+          "description": "The Wizard spell list is open to you (Magical Secrets).",
+          "list": "Wizard Spell List",
+          "listMode": "Spells it can choose from"
+        },
+        {
+          "level": 20,
+          "name": "Words of Creation",
+          "description": "You always have Power Word Heal and Power Word Kill prepared. When you cast either, you can target a second creature within 10 feet of the first.",
+          "list": "Words of Creation",
+          "listMode": "Always prepared"
+        }
       ]
     },
     {
@@ -3669,6 +3678,8 @@
       "preparedTable": [4,5,6,7,9,10,11,12,14,15,16,16,17,17,18,18,19,20,21,22],
       "spellbookStart": 6,
       "spellbookPerLevel": 2,
+      "spellcastingFocus": "Holy Symbol",
+      "ritualCasting": "Prepared Ritual spells",
       "resources": [
         {
           "name": "Channel Divinity Uses",
@@ -3715,14 +3726,6 @@
           "magical": false,
           "condition": [],
           "effects": []
-        },
-        {
-          "level": 1,
-          "name": "Cleric Spell List",
-          "description": "The spells you can prepare come from the Cleric spell list.",
-          "kind": "Magic List Unlock",
-          "list": "Cleric Spell List",
-          "listMode": "Spells it can choose from"
         },
         {
           "level": 1,
@@ -4260,14 +4263,6 @@
             },
             {
               "level": 3,
-              "name": "Life Domain Spells",
-              "description": "You always have the Life Domain spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Life Domain Spells",
-              "listMode": "Always prepared"
-            },
-            {
-              "level": 3,
               "name": "Preserve Life",
               "description": "As a Magic action, present your Holy Symbol and expend a use of Channel Divinity to evoke healing energy that restores a number of Hit Points equal to five times your Cleric level, divided as you choose among Bloodied creatures within 30 feet (up to half their maximum).",
               "uses": {
@@ -4361,6 +4356,15 @@
               "condition": [],
               "effects": []
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Life Domain Spells",
+              "description": "You always have the Life Domain spells prepared once you can cast them.",
+              "list": "Life Domain Spells",
+              "listMode": "Always prepared"
+            }
           ]
         },
         {
@@ -4368,14 +4372,6 @@
           "name": "Light Domain",
           "description": "The Light Domain emphasizes the divine power to bring about blazing fire and revelation.",
           "features": [
-            {
-              "level": 3,
-              "name": "Light Domain Spells",
-              "description": "You always have the Light Domain spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Light Domain Spells",
-              "listMode": "Always prepared"
-            },
             {
               "level": 3,
               "name": "Radiance of the Dawn",
@@ -4539,6 +4535,15 @@
               "condition": [],
               "effects": []
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Light Domain Spells",
+              "description": "You always have the Light Domain spells prepared once you can cast them.",
+              "list": "Light Domain Spells",
+              "listMode": "Always prepared"
+            }
           ]
         },
         {
@@ -4613,14 +4618,6 @@
               "effects": []
             },
             {
-              "level": 3,
-              "name": "Trickery Domain Spells",
-              "description": "You always have the Trickery Domain spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Trickery Domain Spells",
-              "listMode": "Always prepared"
-            },
-            {
               "level": 6,
               "name": "Trickster's Transposition",
               "description": "Whenever you take the Bonus Action to create or move your duplicate, you can teleport, swapping places with it.",
@@ -4661,6 +4658,15 @@
               "magical": false,
               "condition": [],
               "effects": []
+            }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Trickery Domain Spells",
+              "description": "You always have the Trickery Domain spells prepared once you can cast them.",
+              "list": "Trickery Domain Spells",
+              "listMode": "Always prepared"
             }
           ]
         },
@@ -4712,14 +4718,6 @@
                   }
                 }
               ]
-            },
-            {
-              "level": 3,
-              "name": "War Domain Spells",
-              "description": "You always have the War Domain spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "War Domain Spells",
-              "listMode": "Always prepared"
             },
             {
               "level": 3,
@@ -4820,6 +4818,15 @@
                 }
               ]
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "War Domain Spells",
+              "description": "You always have the War Domain spells prepared once you can cast them.",
+              "list": "War Domain Spells",
+              "listMode": "Always prepared"
+            }
           ]
         }
       ],
@@ -4839,6 +4846,15 @@
           "name": "B",
           "items": [],
           "gold": 110
+        }
+      ],
+      "spellLists": [
+        {
+          "level": 1,
+          "name": "Cleric Spell List",
+          "description": "The spells you can prepare come from the Cleric spell list.",
+          "list": "Cleric Spell List",
+          "listMode": "Spells it can choose from"
         }
       ]
     },
@@ -4866,6 +4882,8 @@
       "preparedTable": [4,5,6,7,9,10,11,12,14,15,16,16,17,17,18,18,19,20,21,22],
       "spellbookStart": 6,
       "spellbookPerLevel": 2,
+      "spellcastingFocus": "Druidic Focus",
+      "ritualCasting": "Prepared Ritual spells",
       "resources": [
         {
           "name": "Wild Shape Uses",
@@ -4912,25 +4930,6 @@
           "magical": false,
           "condition": [],
           "effects": []
-        },
-        {
-          "level": 1,
-          "name": "Druid Spell List",
-          "description": "The spells you can prepare come from the Druid spell list.",
-          "kind": "Magic List Unlock",
-          "list": "Druid Spell List",
-          "listMode": "Spells it can choose from"
-        },
-        {
-          "level": 1,
-          "name": "Druidic",
-          "description": "You know Druidic, the secret language of druids, and you always have Speak with Animals prepared.",
-          "kind": "Magic List Unlock",
-          "list": "Druidic",
-          "listMode": "Always prepared",
-          "passive": {
-            "languages": ["Druidic"]
-          }
         },
         {
           "level": 1,
@@ -5655,14 +5654,6 @@
               }
             },
             {
-              "level": 3,
-              "name": "Circle of the Moon Spells",
-              "description": "You always have the Circle of the Moon spells prepared once you can cast them, and you can cast them while in Wild Shape.",
-              "kind": "Magic List Unlock",
-              "list": "Circle of the Moon Spells",
-              "listMode": "Always prepared"
-            },
-            {
               "level": 6,
               "name": "Improved Circle Forms",
               "description": "While in a Wild Shape form, you can deal Radiant damage with its attacks, and you add your Wisdom modifier to your Constitution saves.",
@@ -5736,6 +5727,15 @@
               "condition": [],
               "effects": []
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Circle of the Moon Spells",
+              "description": "You always have the Circle of the Moon spells prepared once you can cast them, and you can cast them while in Wild Shape.",
+              "list": "Circle of the Moon Spells",
+              "listMode": "Always prepared"
+            }
           ]
         },
         {
@@ -5743,14 +5743,6 @@
           "name": "Circle of the Sea",
           "description": "Druids of the Circle of the Sea draw on the tempestuous forces of oceans and storms.",
           "features": [
-            {
-              "level": 3,
-              "name": "Circle of the Sea Spells",
-              "description": "You always have the Circle of the Sea spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Circle of the Sea Spells",
-              "listMode": "Always prepared"
-            },
             {
               "level": 3,
               "name": "Wrath of the Sea",
@@ -5868,6 +5860,15 @@
               "condition": [],
               "effects": []
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Circle of the Sea Spells",
+              "description": "You always have the Circle of the Sea spells prepared once you can cast them.",
+              "list": "Circle of the Sea Spells",
+              "listMode": "Always prepared"
+            }
           ]
         },
         {
@@ -5875,18 +5876,6 @@
           "name": "Circle of the Stars",
           "description": "The Circle of the Stars allows druids to draw on the power of starlight, tracking heavenly patterns.",
           "features": [
-            {
-              "level": 3,
-              "name": "Star Map",
-              "description": "You've created a star chart as part of your heavenly studies; it's a spellcasting focus. While holding it, you have Guidance and Guiding Bolt prepared, and you can cast Guiding Bolt without a slot a number of times equal to your Wisdom modifier per Long Rest.",
-              "kind": "Magic List Unlock",
-              "list": "Star Map",
-              "listMode": "Always prepared",
-              "freeCasts": {
-                "kind": "Ability modifier (min 1)",
-                "ability": "WIS"
-              }
-            },
             {
               "level": 3,
               "name": "Starry Form",
@@ -6005,6 +5994,19 @@
               "condition": [],
               "effects": []
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Star Map",
+              "description": "You've created a star chart as part of your heavenly studies; it's a spellcasting focus. While holding it, you have Guidance and Guiding Bolt prepared, and you can cast Guiding Bolt without a slot a number of times equal to your Wisdom modifier per Long Rest.",
+              "list": "Star Map",
+              "listMode": "Always prepared",
+              "freeCasts": {
+                "kind": "Ability modifier (min 1)",
+                "ability": "WIS"
+              }
+            }
           ]
         }
       ],
@@ -6024,6 +6026,25 @@
           "name": "B",
           "items": [],
           "gold": 50
+        }
+      ],
+      "spellLists": [
+        {
+          "level": 1,
+          "name": "Druid Spell List",
+          "description": "The spells you can prepare come from the Druid spell list.",
+          "list": "Druid Spell List",
+          "listMode": "Spells it can choose from"
+        },
+        {
+          "level": 1,
+          "name": "Druidic",
+          "description": "You know Druidic, the secret language of druids, and you always have Speak with Animals prepared.",
+          "list": "Druidic",
+          "listMode": "Always prepared",
+          "passive": {
+            "languages": ["Druidic"]
+          }
         }
       ]
     },
@@ -7441,14 +7462,6 @@
             },
             {
               "level": 3,
-              "name": "Wizard Spell List (Eldritch Knight)",
-              "description": "Your spells come from the Wizard spell list.",
-              "kind": "Magic List Unlock",
-              "list": "Wizard Spell List",
-              "listMode": "Spells it can choose from"
-            },
-            {
-              "level": 3,
               "name": "War Bond",
               "description": "You learn a ritual that creates a magical bond between yourself and up to two weapons: you can't be disarmed of them, and you can summon one to your hand as a Bonus Action.",
               "uses": {
@@ -7558,7 +7571,18 @@
           "spellcastingAbility": "INT",
           "slotProgression": "Third",
           "cantripTable": [0,0,2,2,2,2,2,2,2,3,3,3,3,3,3,3,3,3,3,3],
-          "preparedTable": [0,0,3,4,4,4,5,6,6,7,8,8,9,10,10,11,11,11,12,13]
+          "preparedTable": [0,0,3,4,4,4,5,6,6,7,8,8,9,10,10,11,11,11,12,13],
+          "spellcastingFocus": "Arcane Focus",
+          "ritualCasting": "Prepared Ritual spells",
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Wizard Spell List (Eldritch Knight)",
+              "description": "Your spells come from the Wizard spell list.",
+              "list": "Wizard Spell List",
+              "listMode": "Spells it can choose from"
+            }
+          ]
         },
         {
           "id": "off-fighter-psi-warrior",
@@ -7854,12 +7878,13 @@
                   }
                 }
               ]
-            },
+            }
+          ],
+          "spellLists": [
             {
               "level": 18,
               "name": "Telekinetic Master",
               "description": "You always have Telekinesis prepared and can cast it without a slot or components once per Long Rest (or by expending a Psionic Energy Die); while you concentrate on it, you can make one weapon attack as a Bonus Action.",
-              "kind": "Magic List Unlock",
               "list": "Telekinetic Master",
               "listMode": "Always prepared",
               "freeCasts": {
@@ -9067,17 +9092,6 @@
           "description": "Warriors of Shadow practice stealth and subterfuge, harnessing the power of the Shadowfell.",
           "features": [
             {
-              "level": 3,
-              "name": "Shadow Arts",
-              "description": "You can expend 1 Focus Point to cast Darkness without components (and see through it), you gain Darkvision with a range of 60 feet, and you know the Minor Illusion cantrip.",
-              "kind": "Magic List Unlock",
-              "list": "Shadow Arts",
-              "listMode": "Always prepared",
-              "passive": {
-                "darkvision": 60
-              }
-            },
-            {
               "level": 6,
               "name": "Shadow Step",
               "description": "While entirely within Dim Light or Darkness, you can teleport as a Bonus Action up to 60 feet to an unoccupied space you can see that is also in Dim Light or Darkness, and you have Advantage on the next melee attack you make before the end of the turn.",
@@ -9159,6 +9173,18 @@
                 }
               ]
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Shadow Arts",
+              "description": "You can expend 1 Focus Point to cast Darkness without components (and see through it), you gain Darkvision with a range of 60 feet, and you know the Minor Illusion cantrip.",
+              "list": "Shadow Arts",
+              "listMode": "Always prepared",
+              "passive": {
+                "darkvision": 60
+              }
+            }
           ]
         },
         {
@@ -9189,14 +9215,6 @@
               "magical": false,
               "condition": [],
               "effects": []
-            },
-            {
-              "level": 3,
-              "name": "Manipulate Elements",
-              "description": "You know the Elementalism cantrip. Wisdom is your spellcasting ability for it.",
-              "kind": "Magic List Unlock",
-              "list": "Manipulate Elements",
-              "listMode": "Always prepared"
             },
             {
               "level": 6,
@@ -9296,6 +9314,15 @@
               "magical": false,
               "condition": [],
               "effects": []
+            }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Manipulate Elements",
+              "description": "You know the Elementalism cantrip. Wisdom is your spellcasting ability for it.",
+              "list": "Manipulate Elements",
+              "listMode": "Always prepared"
             }
           ]
         },
@@ -9505,6 +9532,9 @@
       "preparedTable": [2,3,4,5,6,6,7,7,9,9,10,10,11,11,12,12,14,14,15,15],
       "spellbookStart": 6,
       "spellbookPerLevel": 2,
+      "spellcastingFocus": "Holy Symbol",
+      "ritualCasting": "Prepared Ritual spells",
+      "restSwap": "One spell",
       "resources": [
         {
           "name": "Channel Divinity Uses",
@@ -9628,14 +9658,6 @@
         },
         {
           "level": 1,
-          "name": "Paladin Spell List",
-          "description": "The spells you can prepare come from the Paladin spell list.",
-          "kind": "Magic List Unlock",
-          "list": "Paladin Spell List",
-          "listMode": "Spells it can choose from"
-        },
-        {
-          "level": 1,
           "name": "Weapon Mastery",
           "description": "Your training lets you use the mastery properties of 2 kinds of weapons you're proficient with. Pick them on the Weapon Mastery card; you can change one each Long Rest.",
           "uses": {
@@ -9695,18 +9717,6 @@
               "value": 1
             },
             "options": ["Archery","Blind Fighting","Defense","Dueling","Great Weapon Fighting","Interception","Protection","Thrown Weapon Fighting","Two-Weapon Fighting","Unarmed Fighting","Blessed Warrior"]
-          }
-        },
-        {
-          "level": 2,
-          "name": "Paladin's Smite",
-          "description": "You always have Divine Smite prepared, and you can cast it once per Long Rest without expending a spell slot. Ready it from the Magic picker or cast it from the attack roll after a hit.",
-          "kind": "Magic List Unlock",
-          "list": "Paladin's Smite",
-          "listMode": "Always prepared",
-          "freeCasts": {
-            "kind": "Fixed number",
-            "value": 1
           }
         },
         {
@@ -9824,18 +9834,6 @@
               }
             }
           ]
-        },
-        {
-          "level": 5,
-          "name": "Faithful Steed",
-          "description": "You always have Find Steed prepared, and you can cast it once per Long Rest without expending a spell slot.",
-          "kind": "Magic List Unlock",
-          "list": "Faithful Steed",
-          "listMode": "Always prepared",
-          "freeCasts": {
-            "kind": "Fixed number",
-            "value": 1
-          }
         },
         {
           "level": 6,
@@ -10004,14 +10002,6 @@
           "features": [
             {
               "level": 3,
-              "name": "Oath of Devotion Spells",
-              "description": "You always have the Oath of Devotion spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Oath of Devotion Spells",
-              "listMode": "Always prepared"
-            },
-            {
-              "level": 3,
               "name": "Sacred Weapon",
               "description": "When you take the Attack action, you can expend a use of Channel Divinity to imbue one Melee weapon you're holding for 10 minutes: you add your Charisma modifier to attack rolls with it, it emits Bright Light, and it can deal Radiant damage.",
               "uses": {
@@ -10108,6 +10098,15 @@
               "condition": [],
               "effects": []
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Oath of Devotion Spells",
+              "description": "You always have the Oath of Devotion spells prepared once you can cast them.",
+              "list": "Oath of Devotion Spells",
+              "listMode": "Always prepared"
+            }
           ]
         },
         {
@@ -10115,14 +10114,6 @@
           "name": "Oath of Glory",
           "description": "Paladins who take the Oath of Glory believe they and their companions are destined to achieve glory through deeds of heroism.",
           "features": [
-            {
-              "level": 3,
-              "name": "Oath of Glory Spells",
-              "description": "You always have the Oath of Glory spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Oath of Glory Spells",
-              "listMode": "Always prepared"
-            },
             {
               "level": 3,
               "name": "Inspiring Smite",
@@ -10330,6 +10321,15 @@
               "condition": [],
               "effects": []
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Oath of Glory Spells",
+              "description": "You always have the Oath of Glory spells prepared once you can cast them.",
+              "list": "Oath of Glory Spells",
+              "listMode": "Always prepared"
+            }
           ]
         },
         {
@@ -10337,14 +10337,6 @@
           "name": "Oath of the Ancients",
           "description": "The Oath of the Ancients is as old as the first elves; these paladins love the beautiful and life-giving things of the world.",
           "features": [
-            {
-              "level": 3,
-              "name": "Oath of the Ancients Spells",
-              "description": "You always have the Oath of the Ancients spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Oath of the Ancients Spells",
-              "listMode": "Always prepared"
-            },
             {
               "level": 3,
               "name": "Nature's Wrath",
@@ -10486,6 +10478,15 @@
               "condition": [],
               "effects": []
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Oath of the Ancients Spells",
+              "description": "You always have the Oath of the Ancients spells prepared once you can cast them.",
+              "list": "Oath of the Ancients Spells",
+              "listMode": "Always prepared"
+            }
           ]
         },
         {
@@ -10493,14 +10494,6 @@
           "name": "Oath of Vengeance",
           "description": "The Oath of Vengeance is a solemn commitment to punish those who have committed grievous sins.",
           "features": [
-            {
-              "level": 3,
-              "name": "Oath of Vengeance Spells",
-              "description": "You always have the Oath of Vengeance spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Oath of Vengeance Spells",
-              "listMode": "Always prepared"
-            },
             {
               "level": 3,
               "name": "Vow of Enmity",
@@ -10619,6 +10612,15 @@
               "condition": [],
               "effects": []
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Oath of Vengeance Spells",
+              "description": "You always have the Oath of Vengeance spells prepared once you can cast them.",
+              "list": "Oath of Vengeance Spells",
+              "listMode": "Always prepared"
+            }
           ]
         }
       ],
@@ -10638,6 +10640,37 @@
           "name": "B",
           "items": [],
           "gold": 150
+        }
+      ],
+      "spellLists": [
+        {
+          "level": 1,
+          "name": "Paladin Spell List",
+          "description": "The spells you can prepare come from the Paladin spell list.",
+          "list": "Paladin Spell List",
+          "listMode": "Spells it can choose from"
+        },
+        {
+          "level": 2,
+          "name": "Paladin's Smite",
+          "description": "You always have Divine Smite prepared, and you can cast it once per Long Rest without expending a spell slot. Ready it from the Magic picker or cast it from the attack roll after a hit.",
+          "list": "Paladin's Smite",
+          "listMode": "Always prepared",
+          "freeCasts": {
+            "kind": "Fixed number",
+            "value": 1
+          }
+        },
+        {
+          "level": 5,
+          "name": "Faithful Steed",
+          "description": "You always have Find Steed prepared, and you can cast it once per Long Rest without expending a spell slot.",
+          "list": "Faithful Steed",
+          "listMode": "Always prepared",
+          "freeCasts": {
+            "kind": "Fixed number",
+            "value": 1
+          }
         }
       ]
     },
@@ -10665,6 +10698,9 @@
       "preparedTable": [2,3,4,5,6,6,7,7,9,9,10,10,11,11,12,12,14,14,15,15],
       "spellbookStart": 6,
       "spellbookPerLevel": 2,
+      "spellcastingFocus": "Druidic Focus",
+      "ritualCasting": "Prepared Ritual spells",
+      "restSwap": "One spell",
       "features": [
         {
           "level": 1,
@@ -10686,26 +10722,6 @@
           "magical": false,
           "condition": [],
           "effects": []
-        },
-        {
-          "level": 1,
-          "name": "Ranger Spell List",
-          "description": "The spells you can prepare come from the Ranger spell list.",
-          "kind": "Magic List Unlock",
-          "list": "Ranger Spell List",
-          "listMode": "Spells it can choose from"
-        },
-        {
-          "level": 1,
-          "name": "Favored Enemy",
-          "description": "You always have Hunter's Mark prepared, and you can cast it twice per Long Rest without a spell slot (three times at level 5, four at 9, five at 13, six at 17). Combat tracks those free casts.",
-          "kind": "Magic List Unlock",
-          "list": "Favored Enemy",
-          "listMode": "Always prepared",
-          "freeCasts": {
-            "kind": "By class level",
-            "table": [2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,6,6,6,6]
-          }
         },
         {
           "level": 1,
@@ -11315,14 +11331,6 @@
             },
             {
               "level": 3,
-              "name": "Fey Wanderer Spells",
-              "description": "You always have the Fey Wanderer spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Fey Wanderer Spells",
-              "listMode": "Always prepared"
-            },
-            {
-              "level": 3,
               "name": "Otherworldly Glamour",
               "description": "Whenever you make a Charisma check, you gain a bonus equal to your Wisdom modifier (minimum +1). You also gain proficiency in one of Deception, Performance or Persuasion.",
               "uses": {
@@ -11386,12 +11394,20 @@
               "magical": false,
               "condition": [],
               "effects": []
+            }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Fey Wanderer Spells",
+              "description": "You always have the Fey Wanderer spells prepared once you can cast them.",
+              "list": "Fey Wanderer Spells",
+              "listMode": "Always prepared"
             },
             {
               "level": 11,
               "name": "Fey Reinforcements",
               "description": "You can cast Summon Fey without a Material component, once per Long Rest without a slot, and when you do you can choose for it not to require Concentration (1 minute).",
-              "kind": "Magic List Unlock",
               "list": "Fey Reinforcements",
               "listMode": "Always prepared",
               "freeCasts": {
@@ -11403,7 +11419,6 @@
               "level": 15,
               "name": "Misty Wanderer",
               "description": "You can cast Misty Step without a slot a number of times equal to your Wisdom modifier per Long Rest, and you can bring one willing creature within 5 feet with you.",
-              "kind": "Magic List Unlock",
               "list": "Misty Wanderer",
               "listMode": "Always prepared",
               "freeCasts": {
@@ -11471,14 +11486,6 @@
                   }
                 }
               ]
-            },
-            {
-              "level": 3,
-              "name": "Gloom Stalker Spells",
-              "description": "You always have the Gloom Stalker spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Gloom Stalker Spells",
-              "listMode": "Always prepared"
             },
             {
               "level": 3,
@@ -11588,6 +11595,15 @@
               "magical": false,
               "condition": [],
               "effects": []
+            }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Gloom Stalker Spells",
+              "description": "You always have the Gloom Stalker spells prepared once you can cast them.",
+              "list": "Gloom Stalker Spells",
+              "listMode": "Always prepared"
             }
           ]
         },
@@ -11851,6 +11867,26 @@
           "name": "B",
           "items": [],
           "gold": 150
+        }
+      ],
+      "spellLists": [
+        {
+          "level": 1,
+          "name": "Ranger Spell List",
+          "description": "The spells you can prepare come from the Ranger spell list.",
+          "list": "Ranger Spell List",
+          "listMode": "Spells it can choose from"
+        },
+        {
+          "level": 1,
+          "name": "Favored Enemy",
+          "description": "You always have Hunter's Mark prepared, and you can cast it twice per Long Rest without a spell slot (three times at level 5, four at 9, five at 13, six at 17). Combat tracks those free casts.",
+          "list": "Favored Enemy",
+          "listMode": "Always prepared",
+          "freeCasts": {
+            "kind": "By class level",
+            "table": [2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,6,6,6,6]
+          }
         }
       ]
     },
@@ -12407,14 +12443,6 @@
             },
             {
               "level": 3,
-              "name": "Wizard Spell List (Arcane Trickster)",
-              "description": "Your spells come from the Wizard spell list.",
-              "kind": "Magic List Unlock",
-              "list": "Wizard Spell List",
-              "listMode": "Spells it can choose from"
-            },
-            {
-              "level": 3,
               "name": "Mage Hand Legerdemain",
               "description": "When you cast Mage Hand, you can cast it as a Bonus Action and make the hand Invisible, and you can use it to pick locks, disarm traps, and stow or retrieve objects (with Sleight of Hand).",
               "uses": {
@@ -12534,7 +12562,18 @@
           "spellcastingAbility": "INT",
           "slotProgression": "Third",
           "cantripTable": [0,0,3,3,3,3,3,3,3,4,4,4,4,4,4,4,4,4,4,4],
-          "preparedTable": [0,0,3,4,4,4,5,6,6,7,8,8,9,10,10,11,11,11,12,13]
+          "preparedTable": [0,0,3,4,4,4,5,6,6,7,8,8,9,10,10,11,11,11,12,13],
+          "spellcastingFocus": "Arcane Focus",
+          "ritualCasting": "Prepared Ritual spells",
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Wizard Spell List (Arcane Trickster)",
+              "description": "Your spells come from the Wizard spell list.",
+              "list": "Wizard Spell List",
+              "listMode": "Spells it can choose from"
+            }
+          ]
         },
         {
           "id": "off-rogue-assassin",
@@ -13066,6 +13105,8 @@
       "preparedTable": [2,4,6,7,9,10,11,12,14,15,16,16,17,17,18,18,19,20,21,22],
       "spellbookStart": 6,
       "spellbookPerLevel": 2,
+      "spellcastingFocus": "Arcane Focus",
+      "ritualCasting": "Prepared Ritual spells",
       "resources": [
         {
           "name": "Sorcery Points",
@@ -13105,14 +13146,6 @@
           "magical": false,
           "condition": [],
           "effects": []
-        },
-        {
-          "level": 1,
-          "name": "Sorcerer Spell List",
-          "description": "The spells you can prepare come from the Sorcerer spell list.",
-          "kind": "Magic List Unlock",
-          "list": "Sorcerer Spell List",
-          "listMode": "Spells it can choose from"
         },
         {
           "level": 1,
@@ -13485,14 +13518,6 @@
           "features": [
             {
               "level": 3,
-              "name": "Psionic Spells",
-              "description": "You always have the Aberrant Sorcery spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Aberrant Sorcery Spells",
-              "listMode": "Always prepared"
-            },
-            {
-              "level": 3,
               "name": "Telepathic Speech",
               "description": "As a Bonus Action, choose one creature within 30 feet: for a number of minutes equal to your Sorcerer level, you can speak telepathically with each other while within a number of miles equal to your Charisma modifier.",
               "uses": {
@@ -13652,6 +13677,15 @@
                 }
               ]
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Psionic Spells",
+              "description": "You always have the Aberrant Sorcery spells prepared once you can cast them.",
+              "list": "Aberrant Sorcery Spells",
+              "listMode": "Always prepared"
+            }
           ]
         },
         {
@@ -13659,14 +13693,6 @@
           "name": "Clockwork Sorcery",
           "description": "The cosmic force of order has suffused you with magic, an alignment with the plane of Mechanus.",
           "features": [
-            {
-              "level": 3,
-              "name": "Clockwork Spells",
-              "description": "You always have the Clockwork Sorcery spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Clockwork Sorcery Spells",
-              "listMode": "Always prepared"
-            },
             {
               "level": 3,
               "name": "Restore Balance",
@@ -13833,6 +13859,15 @@
                 }
               ]
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Clockwork Spells",
+              "description": "You always have the Clockwork Sorcery spells prepared once you can cast them.",
+              "list": "Clockwork Sorcery Spells",
+              "listMode": "Always prepared"
+            }
           ]
         },
         {
@@ -13893,14 +13928,6 @@
                   }
                 }
               ]
-            },
-            {
-              "level": 3,
-              "name": "Draconic Spells",
-              "description": "You always have the Draconic Sorcery spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Draconic Sorcery Spells",
-              "listMode": "Always prepared"
             },
             {
               "level": 6,
@@ -14145,6 +14172,15 @@
               "condition": [],
               "effects": []
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Draconic Spells",
+              "description": "You always have the Draconic Sorcery spells prepared once you can cast them.",
+              "list": "Draconic Sorcery Spells",
+              "listMode": "Always prepared"
+            }
           ]
         },
         {
@@ -14322,6 +14358,15 @@
           "items": [],
           "gold": 50
         }
+      ],
+      "spellLists": [
+        {
+          "level": 1,
+          "name": "Sorcerer Spell List",
+          "description": "The spells you can prepare come from the Sorcerer spell list.",
+          "list": "Sorcerer Spell List",
+          "listMode": "Spells it can choose from"
+        }
       ]
     },
     {
@@ -14348,6 +14393,8 @@
       "preparedTable": [2,3,4,5,6,7,8,9,10,10,11,11,12,12,13,13,14,14,15,15],
       "spellbookStart": 6,
       "spellbookPerLevel": 2,
+      "spellcastingFocus": "Arcane Focus",
+      "ritualCasting": "Prepared Ritual spells",
       "features": [
         {
           "level": 1,
@@ -14397,14 +14444,6 @@
           "magical": false,
           "condition": [],
           "effects": []
-        },
-        {
-          "level": 1,
-          "name": "Warlock Spell List",
-          "description": "The spells you learn come from the Warlock spell list.",
-          "kind": "Magic List Unlock",
-          "list": "Warlock Spell List",
-          "listMode": "Spells it can choose from"
         },
         {
           "level": 2,
@@ -14487,54 +14526,6 @@
           "epic": true
         },
         {
-          "level": 9,
-          "name": "Contact Patron",
-          "description": "You always have Contact Other Plane prepared, and you can cast it once per Long Rest without a slot to contact your patron; you automatically succeed on its save.",
-          "kind": "Magic List Unlock",
-          "list": "Contact Patron",
-          "listMode": "Always prepared",
-          "freeCasts": {
-            "kind": "Fixed number",
-            "value": 1
-          }
-        },
-        {
-          "level": 11,
-          "name": "Mystic Arcanum (Level 6 Spell)",
-          "description": "Your patron grants you a magical secret: choose one level 6 Warlock spell. You can cast it once without a spell slot, regaining the ability when you finish a Long Rest.",
-          "kind": "Magic List Unlock",
-          "list": "Warlock Spell List",
-          "listMode": "One spell of a set level, once per Long Rest",
-          "spellLevel": 6
-        },
-        {
-          "level": 13,
-          "name": "Mystic Arcanum (Level 7 Spell)",
-          "description": "Your patron grants you a magical secret: choose one level 7 Warlock spell. You can cast it once without a spell slot, regaining the ability when you finish a Long Rest.",
-          "kind": "Magic List Unlock",
-          "list": "Warlock Spell List",
-          "listMode": "One spell of a set level, once per Long Rest",
-          "spellLevel": 7
-        },
-        {
-          "level": 15,
-          "name": "Mystic Arcanum (Level 8 Spell)",
-          "description": "Your patron grants you a magical secret: choose one level 8 Warlock spell. You can cast it once without a spell slot, regaining the ability when you finish a Long Rest.",
-          "kind": "Magic List Unlock",
-          "list": "Warlock Spell List",
-          "listMode": "One spell of a set level, once per Long Rest",
-          "spellLevel": 8
-        },
-        {
-          "level": 17,
-          "name": "Mystic Arcanum (Level 9 Spell)",
-          "description": "Your patron grants you a magical secret: choose one level 9 Warlock spell. You can cast it once without a spell slot, regaining the ability when you finish a Long Rest.",
-          "kind": "Magic List Unlock",
-          "list": "Warlock Spell List",
-          "listMode": "One spell of a set level, once per Long Rest",
-          "spellLevel": 9
-        },
-        {
           "level": 20,
           "name": "Eldritch Master",
           "description": "When you use Magical Cunning, you regain all your expended Pact Magic spell slots.",
@@ -14562,26 +14553,6 @@
           "name": "Archfey Patron",
           "description": "Your pact draws on the power of the Feywild: you've made a bargain with an archfey, a fey being of great power.",
           "features": [
-            {
-              "level": 3,
-              "name": "Archfey Spells",
-              "description": "You always have the Archfey Patron spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Archfey Patron Spells",
-              "listMode": "Always prepared"
-            },
-            {
-              "level": 3,
-              "name": "Steps of the Fey",
-              "description": "You can cast Misty Step without a spell slot a number of times equal to your Charisma modifier per Long Rest, and when you do you can choose a Refreshing Step (Temporary Hit Points) or Taunting Step (Disadvantage on attacks against others) effect.",
-              "kind": "Magic List Unlock",
-              "list": "Steps of the Fey",
-              "listMode": "Always prepared",
-              "freeCasts": {
-                "kind": "Ability modifier (min 1)",
-                "ability": "CHA"
-              }
-            },
             {
               "level": 6,
               "name": "Misty Escape",
@@ -14645,6 +14616,26 @@
               "condition": [],
               "effects": []
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Archfey Spells",
+              "description": "You always have the Archfey Patron spells prepared once you can cast them.",
+              "list": "Archfey Patron Spells",
+              "listMode": "Always prepared"
+            },
+            {
+              "level": 3,
+              "name": "Steps of the Fey",
+              "description": "You can cast Misty Step without a spell slot a number of times equal to your Charisma modifier per Long Rest, and when you do you can choose a Refreshing Step (Temporary Hit Points) or Taunting Step (Disadvantage on attacks against others) effect.",
+              "list": "Steps of the Fey",
+              "listMode": "Always prepared",
+              "freeCasts": {
+                "kind": "Ability modifier (min 1)",
+                "ability": "CHA"
+              }
+            }
           ]
         },
         {
@@ -14652,14 +14643,6 @@
           "name": "Celestial Patron",
           "description": "Your pact draws on the Upper Planes, the realms of everlasting bliss: a celestial being has bestowed power on you.",
           "features": [
-            {
-              "level": 3,
-              "name": "Celestial Spells",
-              "description": "You always have the Celestial Patron spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Celestial Patron Spells",
-              "listMode": "Always prepared"
-            },
             {
               "level": 3,
               "name": "Healing Light",
@@ -14824,6 +14807,15 @@
                 }
               ]
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Celestial Spells",
+              "description": "You always have the Celestial Patron spells prepared once you can cast them.",
+              "list": "Celestial Patron Spells",
+              "listMode": "Always prepared"
+            }
           ]
         },
         {
@@ -14851,14 +14843,6 @@
               "magical": false,
               "condition": [],
               "effects": []
-            },
-            {
-              "level": 3,
-              "name": "Fiend Spells",
-              "description": "You always have the Fiend Patron spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Fiend Patron Spells",
-              "listMode": "Always prepared"
             },
             {
               "level": 6,
@@ -15001,6 +14985,15 @@
                 }
               ]
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Fiend Spells",
+              "description": "You always have the Fiend Patron spells prepared once you can cast them.",
+              "list": "Fiend Patron Spells",
+              "listMode": "Always prepared"
+            }
           ]
         },
         {
@@ -15028,14 +15021,6 @@
               "magical": false,
               "condition": [],
               "effects": []
-            },
-            {
-              "level": 3,
-              "name": "Great Old One Spells",
-              "description": "You always have the Great Old One Patron spells prepared once you can cast them.",
-              "kind": "Magic List Unlock",
-              "list": "Great Old One Patron Spells",
-              "listMode": "Always prepared"
             },
             {
               "level": 3,
@@ -15185,6 +15170,15 @@
               "condition": [],
               "effects": []
             }
+          ],
+          "spellLists": [
+            {
+              "level": 3,
+              "name": "Great Old One Spells",
+              "description": "You always have the Great Old One Patron spells prepared once you can cast them.",
+              "list": "Great Old One Patron Spells",
+              "listMode": "Always prepared"
+            }
           ]
         }
       ],
@@ -15204,6 +15198,58 @@
           "name": "B",
           "items": [],
           "gold": 100
+        }
+      ],
+      "spellLists": [
+        {
+          "level": 1,
+          "name": "Warlock Spell List",
+          "description": "The spells you learn come from the Warlock spell list.",
+          "list": "Warlock Spell List",
+          "listMode": "Spells it can choose from"
+        },
+        {
+          "level": 9,
+          "name": "Contact Patron",
+          "description": "You always have Contact Other Plane prepared, and you can cast it once per Long Rest without a slot to contact your patron; you automatically succeed on its save.",
+          "list": "Contact Patron",
+          "listMode": "Always prepared",
+          "freeCasts": {
+            "kind": "Fixed number",
+            "value": 1
+          }
+        },
+        {
+          "level": 11,
+          "name": "Mystic Arcanum (Level 6 Spell)",
+          "description": "Your patron grants you a magical secret: choose one level 6 Warlock spell. You can cast it once without a spell slot, regaining the ability when you finish a Long Rest.",
+          "list": "Warlock Spell List",
+          "listMode": "One spell of a set level, once per Long Rest",
+          "spellLevel": 6
+        },
+        {
+          "level": 13,
+          "name": "Mystic Arcanum (Level 7 Spell)",
+          "description": "Your patron grants you a magical secret: choose one level 7 Warlock spell. You can cast it once without a spell slot, regaining the ability when you finish a Long Rest.",
+          "list": "Warlock Spell List",
+          "listMode": "One spell of a set level, once per Long Rest",
+          "spellLevel": 7
+        },
+        {
+          "level": 15,
+          "name": "Mystic Arcanum (Level 8 Spell)",
+          "description": "Your patron grants you a magical secret: choose one level 8 Warlock spell. You can cast it once without a spell slot, regaining the ability when you finish a Long Rest.",
+          "list": "Warlock Spell List",
+          "listMode": "One spell of a set level, once per Long Rest",
+          "spellLevel": 8
+        },
+        {
+          "level": 17,
+          "name": "Mystic Arcanum (Level 9 Spell)",
+          "description": "Your patron grants you a magical secret: choose one level 9 Warlock spell. You can cast it once without a spell slot, regaining the ability when you finish a Long Rest.",
+          "list": "Warlock Spell List",
+          "listMode": "One spell of a set level, once per Long Rest",
+          "spellLevel": 9
         }
       ]
     },
@@ -15231,6 +15277,8 @@
       "preparedTable": [4,5,6,7,9,10,11,12,14,15,16,16,17,18,19,21,22,23,24,25],
       "spellbookStart": 6,
       "spellbookPerLevel": 2,
+      "spellcastingFocus": "Arcane Focus",
+      "ritualCasting": "Ritual spells in its spellbook",
       "features": [
         {
           "level": 1,
@@ -15252,14 +15300,6 @@
           "magical": false,
           "condition": [],
           "effects": []
-        },
-        {
-          "level": 1,
-          "name": "Wizard Spell List",
-          "description": "The spells you can prepare come from the Wizard spell list.",
-          "kind": "Magic List Unlock",
-          "list": "Wizard Spell List",
-          "listMode": "Spells it can choose from"
         },
         {
           "level": 1,
@@ -15528,14 +15568,6 @@
               "effects": []
             },
             {
-              "level": 10,
-              "name": "Spell Breaker",
-              "description": "You always have Counterspell and Dispel Magic prepared, you can cast Dispel Magic as a Bonus Action and add your Proficiency Bonus to its ability check, and a failed Counterspell or Dispel Magic doesn't expend the slot.",
-              "kind": "Magic List Unlock",
-              "list": "Spell Breaker",
-              "listMode": "Always prepared"
-            },
-            {
               "level": 14,
               "name": "Spell Resistance",
               "description": "You have Advantage on saving throws against spells, and you have Resistance to the damage of spells.",
@@ -15555,6 +15587,15 @@
               "magical": false,
               "condition": [],
               "effects": []
+            }
+          ],
+          "spellLists": [
+            {
+              "level": 10,
+              "name": "Spell Breaker",
+              "description": "You always have Counterspell and Dispel Magic prepared, you can cast Dispel Magic as a Bonus Action and add your Proficiency Bonus to its ability check, and a failed Counterspell or Dispel Magic doesn't expend the slot.",
+              "list": "Spell Breaker",
+              "listMode": "Always prepared"
             }
           ]
         },
@@ -15941,18 +15982,6 @@
               "effects": []
             },
             {
-              "level": 6,
-              "name": "Phantasmal Creatures",
-              "description": "You always have Summon Beast and Summon Fey prepared. You can cast each once per Long Rest without a slot (as an Illusion, with half the creature's Hit Points).",
-              "kind": "Magic List Unlock",
-              "list": "Phantasmal Creatures",
-              "listMode": "Always prepared",
-              "freeCasts": {
-                "kind": "Fixed number",
-                "value": 1
-              }
-            },
-            {
               "level": 10,
               "name": "Illusory Self",
               "description": "When a creature hits you with an attack roll, you can take a Reaction to interpose an illusory duplicate: the attack automatically misses. Once per Short or Long Rest, or by expending a level 2+ spell slot.",
@@ -16005,6 +16034,19 @@
               "condition": [],
               "effects": []
             }
+          ],
+          "spellLists": [
+            {
+              "level": 6,
+              "name": "Phantasmal Creatures",
+              "description": "You always have Summon Beast and Summon Fey prepared. You can cast each once per Long Rest without a slot (as an Illusion, with half the creature's Hit Points).",
+              "list": "Phantasmal Creatures",
+              "listMode": "Always prepared",
+              "freeCasts": {
+                "kind": "Fixed number",
+                "value": 1
+              }
+            }
           ]
         }
       ],
@@ -16024,6 +16066,15 @@
           "name": "B",
           "items": [],
           "gold": 55
+        }
+      ],
+      "spellLists": [
+        {
+          "level": 1,
+          "name": "Wizard Spell List",
+          "description": "The spells you can prepare come from the Wizard spell list.",
+          "list": "Wizard Spell List",
+          "listMode": "Spells it can choose from"
         }
       ]
     }

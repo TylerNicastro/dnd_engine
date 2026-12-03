@@ -659,6 +659,8 @@ static String validate(String cat, Map<String, Object> a) {
     if (CLASSES.equals(cat) || SUBCLASSES.equals(cat)) {
         String fp = FeatureEditor.validate(entries(a, "features"));
         if (fp != null) return fp;
+        String lp = validateSpellLists(a);
+        if (lp != null) return lp;
         String rp = FeatureEditor.validateResources(entries(a, "resources"), entries(a, "features"), new HashSet<>());
         if (rp != null) return rp;
     }
@@ -672,6 +674,8 @@ static String validate(String cat, Map<String, Object> a) {
                 if (!subNames.add(sn.toLowerCase())) return "Two subclasses are named \"" + sn + "\".";
                 String sp = FeatureEditor.validate(entries((Map<?, ?>) o, "features"));
                 if (sp != null) return sn + ": " + sp;
+                String sl = validateSpellLists((Map<?, ?>) o);
+                if (sl != null) return sn + ": " + sl;
                 Set<String> taken = new HashSet<>();
                 for (Map<String, Object> e : entries(a, "resources")) taken.add(str(e, "name").trim().toLowerCase());
                 for (Map<String, Object> e : entries(a, "features")) taken.add(str(e, "name").trim().toLowerCase());
@@ -716,6 +720,15 @@ static String overridesBuiltIn(String cat, String name) {
 }
 
 // Adds or replaces (by id), then saves and re-applies
+// The Magic tab's spell lists: each names a list that exists (or none = spells tagged with the class)
+static String validateSpellLists(Map<?, ?> a) {
+    for (Map<String, Object> e : entries(a, "spellLists")) {
+        String l = str(e, "list").trim();
+        if (!l.isEmpty() && ClassData.list(l) == null) return "The spell list \"" + l + "\" (class level " + intVal(e, "level", 1) + ") doesn't exist any more. Pick another in the Magic tab.";
+    }
+    return null;
+}
+
 static void put(String cat, Map<String, Object> asset) {
     List<Map<String, Object>> l = DATA.get(cat);
     String id = str(asset, "id");
@@ -1081,7 +1094,7 @@ private static <V> void insertBeforeCustom(Map<String, V> map, Map<String, V> ad
 static void applyToRuntime() {
     snapshot(GameData.CLASS_INFO, GameData.SPECIES_INFO, GameData.BACKGROUND_INFO, GameData.BACKGROUND_STATS,
             GameData.BACKGROUND_SKILL_PROFICIENCIES, GameData.BACKGROUND_EQUIPMENT,
-            GameData.CONDITION_INFO, GameData.CLASS_SAVING_THROWS, SpellData.CASTER_STYLE, SpellData.SPELLBOOK_SIZE,
+            GameData.CONDITION_INFO, GameData.CLASS_SAVING_THROWS, SpellData.CASTER_STYLE, SpellData.SPELLBOOK_SIZE, SpellData.RULES,
             GameData.CLASS_DECISIONS, GameData.LANGUAGE_INFO, GameData.ARMOR_AC, GameData.SPELL_SLOTS_LEVEL1,
             SpellData.SPELLS, SpellData.CASTING_ABILITY, SpellData.CASTER_TYPE, SpellData.CANTRIPS_BY_LEVEL,
             SpellData.PREPARED_BY_LEVEL, FeatData.GENERAL_FEATS, FeatData.EPIC_BOONS, ORIGIN_FEATS, CombatSpells.DEFS);

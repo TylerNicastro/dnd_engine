@@ -15,10 +15,18 @@ import java.util.List;
 //   names), toolProficiencies[], toolChoices [{count, from (TOOL_GROUPS)}]
 //   spellcaster, casterType (CASTER_TYPES), spellcastingAbility, slotProgression (PROGRESSIONS),
 //   cantripTable[20], preparedTable[20], spellbookStart, spellbookPerLevel
+//   slotTable[20][9] (Custom progression: slots of spell levels 1-9 at each class level), multiclassSlots (MULTICLASS_SLOTS:
+//   how a Custom table's levels count when multiclassing), pactSlotTable[20] + pactLevelTable[20] (Pact Magic: slot count
+//   and slot level per class level; missing = the 2024 Warlock table)
+//   cantripSwapTable[20], spellSwapTable[20] (cantrips / spells it can replace on gaining that level; missing = 1 each),
+//   restSwap (SpellData.REST_SWAPS: what a Long Rest lets it change), ritualCasting (SpellData.RITUALS),
+//   spellcastingFocus (SpellData.FOCUSES)
+//   spellLists[] (Magic List Unlock abilities without "kind": level, name, description, list, listMode, spellLevel, upTo,
+//                 freeCasts, passive; the lists it can choose from / always has prepared at each class level)
 //   resources[]  (Class Resources: {name, description, type Value / Dice, level, max: Amount, die: Amount, replenish[], formerly[]})
 //   features[]   (ability JSON, one per ability, each with its level; a Feature uses FeatureSchema)
-//   subclasses[] {id, name, description, tags[], resources[], features[] (each labelled with its level), and optionally its own
-//                 spellcasting: spellcaster, casterType, spellcastingAbility, slotProgression, cantripTable, preparedTable}
+//   subclasses[] {id, name, description, tags[], resources[], features[] (each labelled with its level), spellLists[], and
+//                 optionally its own spellcasting: every Magic field above (spellcaster, casterType, slotProgression...)}
 // Lists asset (CustomAssets.LISTS, and classes.json "lists"): name, description, fromClasses[] (every spell on those
 //   classes' spell tags), spells[] (picked one by one), tags[]
 //
@@ -31,8 +39,13 @@ static final String FILE = "classes.json";
 static final String T_FULL = "Full Caster", T_HALF = "Half Caster", T_MARTIAL = "Martial";
 static final String[] TEMPLATES = {T_FULL, T_HALF, T_MARTIAL};
 static final String[] CASTER_TYPES = {SpellData.PREPARED, SpellData.LEARNED, SpellData.SPELLBOOK};
-static final String P_FULL = "Full", P_HALF = "Half", P_THIRD = "Third", P_PACT = "Pact Magic";
-static final String[] PROGRESSIONS = {P_FULL, P_HALF, P_THIRD, P_PACT};
+static final String P_FULL = "Full", P_HALF = "Half", P_THIRD = "Third", P_PACT = "Pact Magic", P_CUSTOM = "Custom", P_NONE = "None";
+static final String[] PROGRESSIONS = {P_FULL, P_HALF, P_THIRD, P_PACT, P_CUSTOM};
+static final String[] MULTICLASS_SLOTS = {P_FULL, P_HALF, P_THIRD, P_NONE};
+// Every Magic field (a subclass without its own spellcasting drops these)
+static final String[] MAGIC_KEYS = {"casterType", "spellcastingAbility", "slotProgression", "cantripTable", "preparedTable", "spellbookStart",
+        "spellbookPerLevel", "slotTable", "multiclassSlots", "pactSlotTable", "pactLevelTable", "cantripSwapTable", "spellSwapTable", "restSwap",
+        "ritualCasting", "spellcastingFocus"};
 static final String M_ANY = "Simple or Martial weapons", M_MELEE = "Simple or Martial Melee weapons", M_FINESSE = "Weapons with Finesse or Light";
 static final String[] MASTERY_FILTERS = {M_ANY, M_MELEE, M_FINESSE};
 static final String[] WEAPON_GROUPS = {"Simple", "Martial", "Simple Melee", "Simple Ranged", "Martial Melee", "Martial Ranged",
@@ -345,11 +358,17 @@ static LinkedHashSet<String> spellPool(Map<?, ?> rec, String cls, int clsLevel) 
     for (ClassFeatures.Feature f : featuresAt(rec, cls, clsLevel, recSub(rec, cls))) {
         if (!f.isKind(ClassFeatures.K_LIST) || !ClassFeatures.L_CHOOSE.equals(f.listMode)) continue;
         any = true;
-        if (f.list.isEmpty()) out.addAll(tagged(cls));
-        else out.addAll(listSpells(f.list));
+        for (String n : f.list.isEmpty() ? tagged(cls) : listSpells(f.list)) if (withinCap(f, n)) out.add(n);
     }
     if (!any) out.addAll(tagged(CustomAssets.spellListFor(cls)));
     return out;
+}
+
+// A list ability's "upTo" cap (only spells up to that level; 0 = cantrips only)
+static boolean withinCap(ClassFeatures.Feature f, String spell) {
+    if (f.upTo < 0) return true;
+    Spell s = SpellData.lookup(spell);
+    return s == null || s.level <= f.upTo;
 }
 
 private static LinkedHashSet<String> tagged(String cls) {
@@ -405,7 +424,7 @@ static LinkedHashMap<String, Grant> classGrants(Map<?, ?> rec) {
         int free = f.freeCasts == null ? 0 : Math.max(0, f.freeCasts.eval(rec, a.clsLevel));
         for (String n : listSpells(f.list)) {
             Spell s = SpellData.lookup(n);
-            if (s == null || (s.level > Math.max(1, max) && s.level > 0)) continue;
+            if (s == null || (s.level > Math.max(1, max) && s.level > 0) || !withinCap(f, n)) continue;
             if (out.containsKey(n)) continue;
             Grant g = new Grant();
             g.source = a.cls + " (" + f.name + ")";
@@ -642,10 +661,15 @@ static Map<String, Object> newClass(String template) {
     List<Object> fs = new ArrayList<>();
     if (caster) {
         fs.add(feature(1, ClassFeatures.K_FEATURE, "Spellcasting", "You cast spells from your class's spell list. Your spells, slots and save DC are on the Spells tab."));
-        Map<String, Object> list = feature(1, ClassFeatures.K_LIST, "Spell List", "The spells you can choose from.");
+        Map<String, Object> list = new LinkedHashMap<>();
+        list.put("level", 1);
+        list.put("name", "Spell List");
+        list.put("description", "The spells you can choose from.");
         list.put("list", "");
         list.put("listMode", ClassFeatures.L_CHOOSE);
-        fs.add(list);
+        List<Object> lists = new ArrayList<>();
+        lists.add(list);
+        a.put("spellLists", lists);
     } else {
         Map<String, Object> wm = feature(1, ClassFeatures.K_FEATURE, "Weapon Mastery", "You can use the mastery properties of two kinds of weapons you're proficient with. Pick them on the sheet's Weapon Mastery card.");
         fs.add(wm);
@@ -741,19 +765,133 @@ static String progressionType(String p) {
         case P_HALF: return SpellData.HALF;
         case P_THIRD: return SpellData.THIRD;
         case P_PACT: return SpellData.PACT;
+        case P_CUSTOM: return SpellData.CUSTOM;
+        case P_NONE: return SpellData.NONE;
         default: return SpellData.FULL;
     }
 }
 
+// slotTable: 20 rows of 9 slot counts (missing rows repeat the one above)
+static int[][] slotTable(Map<?, ?> a) {
+    Object v = a.get("slotTable");
+    if (!(v instanceof List) || ((List<?>) v).isEmpty()) return null;
+    List<?> rows = (List<?>) v;
+    int[][] out = new int[20][9];
+    for (int i = 0; i < 20; i++) {
+        Object r = i < rows.size() ? rows.get(i) : null;
+        for (int j = 0; j < 9; j++) {
+            if (r instanceof List && j < ((List<?>) r).size() && ((List<?>) r).get(j) instanceof Number) out[i][j] = Math.max(0, ((Number) ((List<?>) r).get(j)).intValue());
+            else if (!(r instanceof List) && i > 0) out[i][j] = out[i - 1][j];
+        }
+    }
+    return out;
+}
+
+// The standard slot table of a progression for one class of that type (Custom tables start from these)
+static int[][] standardSlots(String progression) {
+    int[][] out = new int[20][9];
+    for (int lv = 1; lv <= 20; lv++) {
+        int cl = P_HALF.equals(progression) ? (lv + 1) / 2 : P_THIRD.equals(progression) ? (lv >= 3 ? (lv + 2) / 3 : 0) : lv;
+        if (P_HALF.equals(progression) && lv < 2) cl = 1;
+        if (cl < 1) continue;
+        int[] row = SpellData.FULL_CASTER_SLOTS[Math.min(19, cl - 1)];
+        System.arraycopy(row, 0, out[lv - 1], 0, row.length);
+    }
+    return out;
+}
+
+static List<Object> slotRows(int[][] t) {
+    List<Object> rows = new ArrayList<>();
+    for (int[] r : t) rows.add(ints9(r));
+    return rows;
+}
+
+private static List<Object> ints9(int[] r) {
+    List<Object> l = new ArrayList<>();
+    for (int j = 0; j < 9; j++) l.add(j < r.length ? r[j] : 0);
+    return l;
+}
+
+// Default Pact Magic table (2024 Warlock): {slot counts, slot levels}
+static int[][] standardPact() {
+    int[][] out = new int[2][20];
+    for (int lv = 1; lv <= 20; lv++) {
+        out[0][lv - 1] = SpellData.pactSlotCount(lv);
+        out[1][lv - 1] = SpellData.pactSlotLevel(lv);
+    }
+    return out;
+}
+
+static final int[] ONES = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+
 // Registers one caster (a class, or "Class:Subclass") from the spellcasting fields of a class / subclass asset
-private static void registerCaster(String key, Map<String, Object> a) {
+static void registerCaster(String key, Map<String, Object> a) {
     if (!CustomAssets.bool(a, "spellcaster")) return;
     String ab = CustomAssets.str(a, "spellcastingAbility");
     String style = CustomAssets.str(a, "casterType");
-    SpellData.caster(key, ab.isEmpty() ? "INT" : ab, progressionType(CustomAssets.str(a, "slotProgression")),
+    String prog = CustomAssets.str(a, "slotProgression");
+    SpellData.caster(key, ab.isEmpty() ? "INT" : ab, progressionType(prog),
             Arrays.asList(CASTER_TYPES).contains(style) ? style : SpellData.PREPARED,
             table(a, "cantripTable", NONE), table(a, "preparedTable", HALF_PREPARED),
             CustomAssets.intVal(a, "spellbookStart", 6), CustomAssets.intVal(a, "spellbookPerLevel", 2));
+    SpellData.Rules r = new SpellData.Rules();
+    if (P_CUSTOM.equals(prog)) {
+        r.slots = slotTable(a);
+        if (r.slots == null) r.slots = standardSlots(P_FULL);
+        String mc = CustomAssets.str(a, "multiclassSlots");
+        r.multiclass = progressionType(mc.isEmpty() ? P_FULL : mc);
+    }
+    if (P_PACT.equals(prog) && a.get("pactSlotTable") instanceof List && !((List<?>) a.get("pactSlotTable")).isEmpty()) {
+        int[][] def = standardPact();
+        r.pactSlots = table(a, "pactSlotTable", def[0]);
+        r.pactLevels = table(a, "pactLevelTable", def[1]);
+    }
+    r.cantripSwaps = table(a, "cantripSwapTable", null);
+    r.spellSwaps = table(a, "spellSwapTable", null);
+    String rs = CustomAssets.str(a, "restSwap");
+    r.restSwap = Arrays.asList(SpellData.REST_SWAPS).contains(rs) ? rs : defaultRestSwap(SpellData.CASTER_STYLE.get(key));
+    String rit = CustomAssets.str(a, "ritualCasting");
+    r.ritual = Arrays.asList(SpellData.RITUALS).contains(rit) ? rit : SpellData.RITUAL_NONE;
+    String foc = CustomAssets.str(a, "spellcastingFocus");
+    r.focus = foc.isEmpty() ? "None" : foc;
+    SpellData.RULES.put(key, r);
+}
+
+static String defaultRestSwap(String casterType) {
+    return SpellData.LEARNED.equals(casterType) ? SpellData.SWAP_NONE : SpellData.SWAP_ANY;
+}
+
+static void unregisterCaster(String key) {
+    SpellData.CASTING_ABILITY.remove(key);
+    SpellData.CASTER_TYPE.remove(key);
+    SpellData.CASTER_STYLE.remove(key);
+    SpellData.CANTRIPS_BY_LEVEL.remove(key);
+    SpellData.PREPARED_BY_LEVEL.remove(key);
+    SpellData.SPELLBOOK_SIZE.remove(key);
+    SpellData.RULES.remove(key);
+}
+
+// Moves Magic List Unlock abilities out of "features" into the "spellLists" table (class and subclasses); true if any moved.
+// The editor does this on open so spell lists are edited in one place (the Magic tab / a subclass's Spellcasting section).
+static boolean moveListAbilities(Map<String, Object> a) {
+    boolean changed = false;
+    List<Object> keep = new ArrayList<>(), lists = new ArrayList<>(listOf(a.get("spellLists")));
+    for (Object o : listOf(a.get("features"))) {
+        if (o instanceof Map && ClassFeatures.K_LIST.equals(CustomAssets.str((Map<?, ?>) o, "kind"))) {
+            Map<String, Object> m = new LinkedHashMap<>(castMap(o));
+            m.remove("kind");
+            m.remove("activation");
+            lists.add(m);
+            changed = true;
+        } else keep.add(o);
+    }
+    if (changed) {
+        a.put("features", keep);
+        lists.sort(Comparator.comparingInt(o -> o instanceof Map ? CustomAssets.intVal((Map<?, ?>) o, "level", 1) : 1));
+        a.put("spellLists", lists);
+    }
+    for (Object sub : listOf(a.get("subclasses"))) if (sub instanceof Map && moveListAbilities(castMap(sub))) changed = true;
+    return changed;
 }
 
 static String infoText(Map<String, Object> a) {
@@ -766,6 +904,10 @@ static String infoText(Map<String, Object> a) {
     if (CustomAssets.bool(a, "spellcaster")) {
         facts.add("Spellcasting: " + CustomAssets.str(a, "slotProgression") + " (" + CustomAssets.str(a, "casterType") + ", "
                 + CustomAssets.str(a, "spellcastingAbility") + ")");
+        String foc = CustomAssets.str(a, "spellcastingFocus");
+        if (!foc.isEmpty() && !"None".equals(foc)) facts.add("Spellcasting focus: " + foc);
+        String rit = CustomAssets.str(a, "ritualCasting");
+        if (!rit.isEmpty() && !SpellData.RITUAL_NONE.equals(rit)) facts.add("Ritual casting: " + rit);
     }
     if (sb.length() > 0 && !facts.isEmpty()) sb.append("\n\n");
     sb.append(String.join("\n", facts));
@@ -785,8 +927,10 @@ static void apply() {
         registerCaster(name, a);
         for (Map<String, Object> s : subclasses(name)) registerCaster(name + ":" + CustomAssets.str(s, "name"), s);
         if (CustomAssets.bool(a, "spellcaster")) {
-            GameData.SPELL_SLOTS_LEVEL1.put(name, P_PACT.equals(CustomAssets.str(a, "slotProgression")) ? 1
-                    : SpellData.maxSpellLevel(name, 1) > 0 ? SpellData.FULL_CASTER_SLOTS[0][0] : 0);
+            Map<String, Integer> one = new LinkedHashMap<>();
+            one.put(name, 1);
+            GameData.SPELL_SLOTS_LEVEL1.put(name, P_PACT.equals(CustomAssets.str(a, "slotProgression")) ? SpellData.pactSlots(one)[0]
+                    : SpellData.spellSlots(one)[0]);
             if (GameData.SPELL_SLOTS_LEVEL1.get(name) == 0) GameData.SPELL_SLOTS_LEVEL1.remove(name);
         }
     }

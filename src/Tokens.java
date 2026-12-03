@@ -353,7 +353,7 @@ static Editor editor(Map<String, Object> initial, java.util.function.Supplier<St
     JPanel panel = new JPanel(new BorderLayout(16, 0)) {
         @Override
         public Dimension getMaximumSize() {
-            return new Dimension(760, getPreferredSize().height);
+            return new Dimension(UiZoom.wide(760), getPreferredSize().height);
         }
     };
     panel.setOpaque(false);

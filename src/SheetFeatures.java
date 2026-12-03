@@ -14,7 +14,7 @@ import java.util.function.Consumer;
 // Everything is saved on the record through `onSave` (featureUses, featureChoices, spell slot usage).
 class SheetFeatures {
 
-private static final Color PIP_ON = App.GOLD, PIP_OFF = new Color(0x55, 0x5A, 0x70);
+private static final Color PIP_OFF = new Color(0x55, 0x5A, 0x70);
 
 // Short Rest / Long Rest buttons shown above the feature cards
 static JComponent restBar(Map<?, ?> rec, Consumer<Map<String, Object>> onSave) {
@@ -167,7 +167,7 @@ private static JComponent usesRow(Map<?, ?> rec, ClassFeatures.Active owner, int
         for (int i = 0; i < max; i++) {
             boolean filled = i < left;
             JLabel pip = new JLabel(filled ? "●" : "○");
-            pip.setForeground(filled ? PIP_ON : PIP_OFF);
+            pip.setForeground(filled ? App.GOLD : PIP_OFF);
             pip.setFont(new Font("SansSerif", Font.PLAIN, 16));
             pip.setToolTipText(filled ? "Click to spend a use" : "Click to regain a use");
             pip.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
@@ -179,7 +179,7 @@ private static JComponent usesRow(Map<?, ?> rec, ClassFeatures.Active owner, int
                 @Override
                 public void mouseEntered(MouseEvent e) { pip.setForeground(App.TEXT_LIGHT); }
                 @Override
-                public void mouseExited(MouseEvent e) { pip.setForeground(filled ? PIP_ON : PIP_OFF); }
+                public void mouseExited(MouseEvent e) { pip.setForeground(filled ? App.GOLD : PIP_OFF); }
             });
             row.add(pip);
         }

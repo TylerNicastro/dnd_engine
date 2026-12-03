@@ -14,7 +14,6 @@ static final class Actions {
     Runnable back, edit, duplicate, tags, delete;
 }
 
-private static final Color CARD = App.SHEET_CARD, ROW = App.SHEET_ROW_ALT;
 
 // `focusSubclass`: open on the Subclasses tab, scrolled to that subclass (or null)
 static JComponent build(Map<String, Object> a, Actions act, String focusSubclass) {
@@ -285,38 +284,55 @@ private static JComponent magicBlock(Map<String, Object> src, String owner, Stri
             ClassData.P_PACT.equals(prog) ? "Pact Magic: a few slots that are always your highest slot level and return on a Short or Long Rest."
                     : ClassData.P_THIRD.equals(prog) ? "Third caster: spell slots like a full caster of a third of your level (up to level 4 spells)."
                     : ClassData.P_HALF.equals(prog) ? "Half caster: spell slots like a full caster of half your level, rounded up (up to level 5 spells)."
+                    : ClassData.P_CUSTOM.equals(prog) ? "Custom: the class's own slot table below. When multiclassing its levels count as "
+                    + (CustomAssets.str(src, "multiclassSlots").isEmpty() ? ClassData.P_FULL : CustomAssets.str(src, "multiclassSlots")) + " caster levels."
                     : "Full caster: every class level counts toward spell slots (up to level 9 spells).", null)));
     p.add(grid);
-    // per-level table: cantrips, prepared, slots
-    int[] ct = ClassData.table(src, "cantripTable", ClassData.NONE), pt = ClassData.table(src, "preparedTable", ClassData.NONE);
+    // the rest of the Magic settings
     String key = "__view__";
-    SpellData.caster(key, ab, ClassData.progressionType(prog), type, ct, pt, CustomAssets.intVal(src, "spellbookStart", 6), CustomAssets.intVal(src, "spellbookPerLevel", 2));
-    JPanel table = new JPanel(new GridLayout(0, 4, 2, 2));
+    ClassData.registerCaster(key, src);
+    SpellData.Rules r = SpellData.rules(key);
+    JPanel grid2 = new JPanel(new GridLayout(1, 3, 8, 8));
+    grid2.setOpaque(false);
+    grid2.setAlignmentX(Component.LEFT_ALIGNMENT);
+    grid2.setBorder(new EmptyBorder(8, 0, 0, 0));
+    grid2.add(tile(r.focus, "SPELLCASTING FOCUS", () -> App.showInfoOverlay(grid2, "Spellcasting Focus", owner,
+            "None".equals(r.focus) ? "This class has no particular spellcasting focus: Material components need a component pouch or the items themselves."
+                    : "The character can use a " + r.focus + " in place of Material components that have no cost listed.", null)));
+    grid2.add(tile(r.ritual, "RITUAL CASTING", () -> App.showInfoOverlay(grid2, "Ritual Casting", owner,
+            SpellData.RITUAL_NONE.equals(r.ritual) ? "This class can't cast spells as Rituals."
+                    : "The character can cast a spell with the Ritual tag as a Ritual (10 minutes longer, no spell slot): " + r.ritual + ".", null)));
+    String changeText = SpellData.changeRule(key, owner); // read now: the view key is unregistered below
+    grid2.add(tile(r.restSwap, "LONG REST CHANGES", () -> App.showInfoOverlay(grid2, "Changing Spells", owner, changeText, null)));
+    p.add(grid2);
+    // per-level table: cantrips, prepared, replacements, slots
+    int[] ct = ClassData.table(src, "cantripTable", ClassData.NONE), pt = ClassData.table(src, "preparedTable", ClassData.NONE);
+    JPanel table = new JPanel(new GridLayout(0, 6, 2, 2));
     table.setOpaque(false);
     table.setAlignmentX(Component.LEFT_ALIGNMENT);
     table.setBorder(new EmptyBorder(10, 0, 0, 0));
-    for (String h : new String[]{"LEVEL", "CANTRIPS", "PREPARED", "SLOTS (1ST / 2ND / 3RD...)"}) table.add(header(h));
+    for (String h : new String[]{"LEVEL", "CANTRIPS", "PREPARED", "REPLACE (C / S)", "MAX SPELL", SpellData.isPact(key) ? "PACT SLOTS" : "SLOTS (1ST / 2ND / 3RD...)"}) table.add(header(h));
     for (int lv = 1; lv <= 20; lv++) {
         Map<String, Integer> one = new LinkedHashMap<>();
         one.put(key, lv);
         String slots;
-        if (SpellData.isPact(key)) slots = SpellData.pactSlotCount(lv) + " × level " + SpellData.pactSlotLevel(lv);
-        else {
+        if (SpellData.isPact(key)) {
+            int[] ps = SpellData.pactSlots(one);
+            slots = ps[0] == 0 ? "—" : ps[0] + " × level " + ps[1];
+        } else {
             List<String> per = new ArrayList<>();
-            for (int s : SpellData.spellSlots(one)) if (s > 0) per.add(String.valueOf(s));
+            for (int sl : SpellData.spellSlots(one)) if (sl > 0) per.add(String.valueOf(sl));
             slots = per.isEmpty() ? "—" : String.join(" / ", per);
         }
+        int max = SpellData.maxSpellLevel(key, lv);
         table.add(cell(String.valueOf(lv), lv));
         table.add(cell(String.valueOf(ct[lv - 1]), lv));
         table.add(cell(String.valueOf(pt[lv - 1]), lv));
+        table.add(cell(lv == 1 ? "—" : SpellData.cantripSwaps(key, lv) + " / " + SpellData.spellSwaps(key, lv), lv));
+        table.add(cell(max == 0 ? "—" : String.valueOf(max), lv));
         table.add(cell(slots, lv));
     }
-    SpellData.CASTING_ABILITY.remove(key);
-    SpellData.CASTER_TYPE.remove(key);
-    SpellData.CASTER_STYLE.remove(key);
-    SpellData.CANTRIPS_BY_LEVEL.remove(key);
-    SpellData.PREPARED_BY_LEVEL.remove(key);
-    SpellData.SPELLBOOK_SIZE.remove(key);
+    ClassData.unregisterCaster(key);
     table.setMaximumSize(new Dimension(760, table.getPreferredSize().height));
     p.add(table);
     return p;
@@ -326,6 +342,8 @@ private static JComponent listLine(JComponent anchor, ClassFeatures.Feature f, S
     String listName = f.list.isEmpty() ? "" : f.list;
     String what = ClassFeatures.L_ARCANUM.equals(f.listMode) ? "one level " + f.spellLevel + " spell, once per Long Rest"
             : ClassFeatures.L_ALWAYS.equals(f.listMode) ? "always prepared" : "spells to choose from";
+    if (f.upTo == 0) what += " (cantrips only)";
+    else if (f.upTo > 0) what += " (up to level " + f.upTo + ")";
     JLabel l = new JLabel("<html><b style='color:#d4af37'>" + App.escapeHtml(listName.isEmpty() ? "Spells tagged with this class" : listName)
             + "</b> <span style='color:#aaa5a0'>· " + App.escapeHtml(what) + " · from " + App.escapeHtml(source) + " (" + App.escapeHtml(f.name) + ")</span></html>");
     l.setFont(new Font("SansSerif", Font.PLAIN, 13));
@@ -451,7 +469,7 @@ private static JComponent subclasses(Map<String, Object> a, String focus) {
 private static JPanel card() {
     JPanel c = ClassEditor.column();
     c.setOpaque(true);
-    c.setBackground(CARD);
+    c.setBackground(App.SHEET_CARD);
     c.setBorder(BorderFactory.createCompoundBorder(
             BorderFactory.createCompoundBorder(new LineBorder(App.SHEET_BORDER, 1, true), BorderFactory.createMatteBorder(0, 3, 0, 0, App.GOLD)),
             new EmptyBorder(8, 12, 8, 10)));
@@ -461,7 +479,7 @@ private static JPanel card() {
 
 private static JPanel tile(String value, String caption, Runnable onClick) {
     JPanel tile = new JPanel(new BorderLayout(0, 2));
-    tile.setBackground(ROW);
+    tile.setBackground(App.SHEET_ROW_ALT);
     tile.setBorder(BorderFactory.createCompoundBorder(new LineBorder(App.SHEET_BORDER, 1, true), new EmptyBorder(8, 10, 6, 10)));
     JLabel v = new JLabel(value);
     v.setForeground(App.GOLD);
@@ -486,7 +504,7 @@ private static JLabel header(String s) {
 private static JLabel cell(String s, int lv) {
     JLabel l = new JLabel(s);
     l.setOpaque(true);
-    l.setBackground(lv % 2 == 0 ? ROW : CARD);
+    l.setBackground(lv % 2 == 0 ? App.SHEET_ROW_ALT : App.SHEET_CARD);
     l.setForeground(App.TEXT_LIGHT);
     l.setFont(new Font("SansSerif", Font.PLAIN, 12));
     l.setBorder(new EmptyBorder(2, 6, 2, 6));
@@ -498,7 +516,7 @@ static JComponent chip(String text, Runnable onClick) {
     l.setForeground(App.TEXT_LIGHT);
     l.setFont(new Font("SansSerif", Font.PLAIN, 12));
     l.setOpaque(true);
-    l.setBackground(ROW);
+    l.setBackground(App.SHEET_ROW_ALT);
     l.setBorder(BorderFactory.createCompoundBorder(new LineBorder(App.SHEET_BORDER, 1, true), new EmptyBorder(3, 8, 3, 8)));
     if (onClick != null) App.clickable(l, onClick);
     return l;

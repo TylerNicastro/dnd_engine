@@ -11,17 +11,18 @@ import java.util.function.Supplier;
 public class App {
 
     // Shared color palette
-    static final Color BG_DARK = new Color(30, 27, 38);
-    static final Color BG_PANEL = new Color(40, 36, 51);
-    static final Color BG_FIELD = new Color(50, 46, 61);
-    static final Color ACCENT = new Color(198, 40, 40);   // deep red
-    static final Color ACCENT_HOVER = new Color(220, 60, 60);
-    static final Color GOLD = new Color(212, 175, 55);
-    static final Color TEXT_LIGHT = new Color(235, 230, 220);
-    static final Color TEXT_MUTED = new Color(170, 165, 160);
+    static Color BG_DARK = new Color(30, 27, 38);
+    static Color BG_PANEL = new Color(40, 36, 51);
+    static Color BG_FIELD = new Color(50, 46, 61);
+    static Color ACCENT = new Color(198, 40, 40);   // deep red
+    static Color ACCENT_HOVER = new Color(220, 60, 60);
+    static Color GOLD = new Color(212, 175, 55);
+    static Color TEXT_LIGHT = new Color(235, 230, 220);
+    static Color TEXT_MUTED = new Color(170, 165, 160);
 
     public static void main(String[] args) throws Exception {
         DataPaths.init(args); // no args on desktop; "--web --data=..." when run in the browser via CheerpJ
+        Settings.load(); // color theme and screen width, before anything is built with the palette
         SpellData.loadExtraSpells();
         WeaponData.WEAPON_DB = WeaponData.loadWeaponDatabase();
         // Homebrew from the Asset Library merges into the rules tables after the built-in data loads
@@ -67,7 +68,7 @@ public class App {
 
             frame.add(cards);
             cardLayout.show(cards, "MENU");
-            if (!DataPaths.web) UiZoom.install(frame); // in the browser, the browser's own zoom does this
+            UiZoom.install(frame, !DataPaths.web); // zoom keys on desktop only (the browser zooms); width, theme and text scrolling everywhere
 
             frame.setVisible(true);
         });
@@ -135,6 +136,11 @@ public class App {
         btnPatchNotes.setToolTipText("What's new in each update");
         btnPatchNotes.addActionListener(e -> PatchNotes.showOverlay(btnPatchNotes));
         backupRow.add(btnPatchNotes);
+
+        JButton btnSettings = overlayButton("Settings", false);
+        btnSettings.setToolTipText("Screen width, color theme and zoom");
+        btnSettings.addActionListener(e -> Settings.showOverlay(btnSettings));
+        backupRow.add(btnSettings);
 
         JPanel lower = new JPanel();
         lower.setLayout(new BoxLayout(lower, BoxLayout.Y_AXIS));
@@ -250,7 +256,28 @@ public class App {
         }
     }
 
+    // A side info panel's contents in a see-through scroll pane, so long descriptions scroll instead of being cut off.
+    // It goes back to the top whenever `watch`'s text changes.
+    static JScrollPane infoScroll(JComponent content, javax.swing.text.JTextComponent watch) {
+        ScrollableContentPanel holder = new ScrollableContentPanel();
+        holder.setLayout(new BorderLayout());
+        holder.setOpaque(false);
+        holder.add(content, BorderLayout.NORTH);
+        JScrollPane sp = new JScrollPane(holder);
+        applyDarkScrollBar(sp);
+        sp.setOpaque(false);
+        sp.getViewport().setOpaque(false);
+        sp.setBorder(null);
+        sp.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        sp.getVerticalScrollBar().setUnitIncrement(16);
+        if (watch != null) watch.getDocument().addDocumentListener(ClassEditor.docListener(() ->
+                SwingUtilities.invokeLater(() -> sp.getViewport().setViewPosition(new Point(0, 0)))));
+        return sp;
+    }
+
     static void styleInfoTextArea(JTextArea ta) {
+        // the caret stays put, so new text doesn't scroll the panel to its end
+        if (ta.getCaret() instanceof javax.swing.text.DefaultCaret) ((javax.swing.text.DefaultCaret) ta.getCaret()).setUpdatePolicy(javax.swing.text.DefaultCaret.NEVER_UPDATE);
         ta.setEditable(false);
         ta.setOpaque(false);
         ta.setLineWrap(true);
@@ -1209,11 +1236,11 @@ public class App {
     // ---------------------------------------------------------------
     // CHARACTER SHEET (classic 3-column 5e layout, centered at SHEET_MAX_WIDTH)
     // ---------------------------------------------------------------
-    static final Color SHEET_BG = new Color(0x1E, 0x20, 0x2C);
-    static final Color SHEET_CARD = new Color(0x25, 0x28, 0x36);
-    static final Color SHEET_ROW_ALT = new Color(0x2A, 0x2E, 0x3F);
-    static final Color SHEET_BORDER = new Color(0x3A, 0x3F, 0x55);
-    static final Color GOLD_SOFT = new Color(212, 175, 55, 130);
+    static Color SHEET_BG = new Color(0x1E, 0x20, 0x2C);
+    static Color SHEET_CARD = new Color(0x25, 0x28, 0x36);
+    static Color SHEET_ROW_ALT = new Color(0x2A, 0x2E, 0x3F);
+    static Color SHEET_BORDER = new Color(0x3A, 0x3F, 0x55);
+    static Color GOLD_SOFT = new Color(212, 175, 55, 130);
     static final int SHEET_MAX_WIDTH = 1100;
     private static final String[] STAT_FULL_NAMES = {"Strength", "Dexterity", "Constitution", "Intelligence", "Wisdom", "Charisma"};
 
@@ -2579,7 +2606,7 @@ public class App {
     }
 
     // ---------------- Click-for-detail helpers ----------------
-    static final Color SHEET_HOVER = new Color(0x34, 0x39, 0x4F);
+    static Color SHEET_HOVER = new Color(0x34, 0x39, 0x4F);
 
     // True for a left-button release that ends over the component that was pressed.
     // Click handlers use mouseReleased + this instead of mouseClicked: Swing drops mouseClicked
@@ -3090,9 +3117,9 @@ public class App {
                 if (v instanceof Number) s.used[i - 1] = Math.max(0, Math.min(s.max[i - 1], ((Number) v).intValue()));
             }
         }
-        int pact = SpellData.pactLevel(ClassData.casterLevels(rec)); // levels in Pact Magic classes
-        s.pactMax = SpellData.pactSlotCount(pact);
-        s.pactLevel = SpellData.pactSlotLevel(pact);
+        int[] pact = SpellData.pactSlots(ClassData.casterLevels(rec)); // Pact Magic classes: {slots, slot level}
+        s.pactMax = pact[0];
+        s.pactLevel = pact[1];
         Integer pu = CharacterStorage.recInt(rec, "pactSlotsUsed");
         s.pactUsed = pu == null ? 0 : Math.max(0, Math.min(s.pactMax, pu));
         return s;
@@ -3240,12 +3267,16 @@ public class App {
                     String kind = SpellData.FULL.equals(type) ? "Full caster: every class level counts toward your spell slots."
                             : SpellData.HALF.equals(type) ? "Half caster: half your class levels (rounded up) count toward your spell slots."
                             : SpellData.THIRD.equals(type) ? "Third caster (from your subclass): a third of your class levels count toward your spell slots."
+                            : SpellData.CUSTOM.equals(type) ? "Custom slot table: your spell slots follow the class's own table (Magic tab)."
                             : "Pact Magic: a few slots that are always your highest slot level and return on a Short or Long Rest.";
                     String[] info = GameData.CLASS_INFO.get(cls);
                     showInfoOverlay(tiles, cls + " Spellcasting", "Level " + clsLevel,
                             (info != null ? info[1] + "\n\n" : "") + kind,
                             Arrays.asList(row("Spellcasting ability", abName),
-                                    row("Highest spell level", ClassData.maxSpellLevel(rec, cls, clsLevel) == 0 ? "—" : String.valueOf(ClassData.maxSpellLevel(rec, cls, clsLevel)))));
+                                    row("Highest spell level", ClassData.maxSpellLevel(rec, cls, clsLevel) == 0 ? "—" : String.valueOf(ClassData.maxSpellLevel(rec, cls, clsLevel))),
+                                    row("Spellcasting focus", SpellData.rules(ClassData.casterKey(rec, cls)).focus),
+                                    row("Ritual casting", SpellData.rules(ClassData.casterKey(rec, cls)).ritual),
+                                    row("After a Long Rest, change", SpellData.rules(ClassData.casterKey(rec, cls)).restSwap)));
                 }
             }));
             tiles.add(clickable(spellTile(ab + " " + signed(mod), "SPELLCASTING ABILITY"), () ->
@@ -3274,10 +3305,7 @@ public class App {
                 String ckey = ClassData.casterKey(rec, cls);
                 tiles.add(clickable(spellTile(prepared + " / " + maxPrepared, "PREPARED SPELLS"), () -> {
                     // the class's caster type (Magic tab): Learned, Spellbook or Prepared
-                    String rule = SpellData.isLearned(ckey)
-                            ? "When you gain a " + cls + " level you can replace one of these spells with another " + cls + " spell."
-                            : SpellData.isPreparedFromBook(ckey) ? "After a Long Rest you can change your prepared spells to any spells in your spellbook."
-                            : "After a Long Rest you can change your prepared spells to other " + cls + " spells.";
+                    String rule = SpellData.changeRule(ckey, cls); // the class's Magic tab: caster type, Long Rest changes, replacements
                     showInfoOverlay(tiles, "Prepared Spells", cls + " level " + clsLevel,
                             "The leveled spells you can cast. The number grows as you gain " + cls + " levels (2024 table). "
                                     + "Always-prepared spells from species, feats, and class features don't count against it.\n\n" + rule,
@@ -4382,7 +4410,7 @@ public class App {
         speciesInfoTop.setOpaque(false);
         speciesInfoTop.add(speciesInfoTitle, BorderLayout.NORTH);
         speciesInfoTop.add(speciesInfoText, BorderLayout.CENTER);
-        speciesInfoPanel.add(speciesInfoTop, BorderLayout.NORTH);
+        speciesInfoPanel.add(infoScroll(speciesInfoTop, speciesInfoText), BorderLayout.CENTER);
 
         JPanel speciesInfoWrap = new JPanel(new BorderLayout());
         speciesInfoWrap.setBackground(BG_DARK);
@@ -4544,7 +4572,7 @@ public class App {
         classInfoTop.setOpaque(false);
         classInfoTop.add(classInfoTitle, BorderLayout.NORTH);
         classInfoTop.add(classInfoText, BorderLayout.CENTER);
-        classInfoPanel.add(classInfoTop, BorderLayout.NORTH);
+        classInfoPanel.add(infoScroll(classInfoTop, classInfoText), BorderLayout.CENTER);
 
         JPanel classInfoWrap = new JPanel(new BorderLayout());
         classInfoWrap.setBackground(BG_DARK);
@@ -4617,7 +4645,7 @@ public class App {
         statsInfoTop.setOpaque(false);
         statsInfoTop.add(statsInfoTitle, BorderLayout.NORTH);
         statsInfoTop.add(statsInfoText, BorderLayout.CENTER);
-        statsInfoPanel.add(statsInfoTop, BorderLayout.NORTH);
+        statsInfoPanel.add(infoScroll(statsInfoTop, statsInfoText), BorderLayout.CENTER);
 
         JPanel statsInfoWrap = new JPanel(new BorderLayout());
         statsInfoWrap.setBackground(BG_DARK);
@@ -4960,7 +4988,7 @@ public class App {
         backgroundInfoTop.setOpaque(false);
         backgroundInfoTop.add(backgroundInfoTitle, BorderLayout.NORTH);
         backgroundInfoTop.add(backgroundInfoText, BorderLayout.CENTER);
-        backgroundInfoPanel.add(backgroundInfoTop, BorderLayout.NORTH);
+        backgroundInfoPanel.add(infoScroll(backgroundInfoTop, backgroundInfoText), BorderLayout.CENTER);
 
         JPanel backgroundInfoWrap = new JPanel(new BorderLayout());
         backgroundInfoWrap.setBackground(BG_DARK);
@@ -5022,7 +5050,7 @@ public class App {
         asiInfoTop.setOpaque(false);
         asiInfoTop.add(asiInfoTitle, BorderLayout.NORTH);
         asiInfoTop.add(asiInfoText, BorderLayout.CENTER);
-        asiInfoPanel.add(asiInfoTop, BorderLayout.NORTH);
+        asiInfoPanel.add(infoScroll(asiInfoTop, asiInfoText), BorderLayout.CENTER);
 
         JPanel asiInfoWrap = new JPanel(new BorderLayout());
         asiInfoWrap.setBackground(BG_DARK);
@@ -5147,7 +5175,7 @@ public class App {
         bgSkillsInfoTop.setOpaque(false);
         bgSkillsInfoTop.add(bgSkillsInfoTitle, BorderLayout.NORTH);
         bgSkillsInfoTop.add(bgSkillsInfoText, BorderLayout.CENTER);
-        bgSkillsInfoPanel.add(bgSkillsInfoTop, BorderLayout.NORTH);
+        bgSkillsInfoPanel.add(infoScroll(bgSkillsInfoTop, bgSkillsInfoText), BorderLayout.CENTER);
 
         JPanel bgSkillsInfoWrap = new JPanel(new BorderLayout());
         bgSkillsInfoWrap.setBackground(BG_DARK);
@@ -5253,7 +5281,7 @@ public class App {
         languagesInfoTop.setOpaque(false);
         languagesInfoTop.add(languagesInfoTitle, BorderLayout.NORTH);
         languagesInfoTop.add(languagesInfoText, BorderLayout.CENTER);
-        languagesInfoPanel.add(languagesInfoTop, BorderLayout.NORTH);
+        languagesInfoPanel.add(infoScroll(languagesInfoTop, languagesInfoText), BorderLayout.CENTER);
         JPanel languagesInfoWrap = new JPanel(new BorderLayout());
         languagesInfoWrap.setBackground(BG_DARK);
         languagesInfoWrap.setBorder(new EmptyBorder(10, 10, 10, 15));
@@ -5318,7 +5346,7 @@ public class App {
         classDecisionsInfoTop.setOpaque(false);
         classDecisionsInfoTop.add(classDecisionsInfoTitle, BorderLayout.NORTH);
         classDecisionsInfoTop.add(classDecisionsInfoText, BorderLayout.CENTER);
-        classDecisionsInfoPanel.add(classDecisionsInfoTop, BorderLayout.NORTH);
+        classDecisionsInfoPanel.add(infoScroll(classDecisionsInfoTop, classDecisionsInfoText), BorderLayout.CENTER);
 
         JPanel classDecisionsInfoWrap = new JPanel(new BorderLayout());
         classDecisionsInfoWrap.setBackground(BG_DARK);
@@ -5423,7 +5451,7 @@ public class App {
         equipBgInfoTop.setOpaque(false);
         equipBgInfoTop.add(equipBgInfoTitle, BorderLayout.NORTH);
         equipBgInfoTop.add(equipBgInfoText, BorderLayout.CENTER);
-        equipBgInfoPanel.add(equipBgInfoTop, BorderLayout.NORTH);
+        equipBgInfoPanel.add(infoScroll(equipBgInfoTop, equipBgInfoText), BorderLayout.CENTER);
         JPanel equipBgInfoWrap = new JPanel(new BorderLayout());
         equipBgInfoWrap.setBackground(BG_DARK);
         equipBgInfoWrap.setBorder(new EmptyBorder(10, 10, 10, 15));
@@ -5495,7 +5523,7 @@ public class App {
         equipBgDetailInfoTop.setOpaque(false);
         equipBgDetailInfoTop.add(equipBgDetailInfoTitle, BorderLayout.NORTH);
         equipBgDetailInfoTop.add(equipBgDetailInfoText, BorderLayout.CENTER);
-        equipBgDetailInfoPanel.add(equipBgDetailInfoTop, BorderLayout.NORTH);
+        equipBgDetailInfoPanel.add(infoScroll(equipBgDetailInfoTop, equipBgDetailInfoText), BorderLayout.CENTER);
         JPanel equipBgDetailInfoWrap = new JPanel(new BorderLayout());
         equipBgDetailInfoWrap.setBackground(BG_DARK);
         equipBgDetailInfoWrap.setBorder(new EmptyBorder(10, 10, 10, 15));
@@ -5586,7 +5614,7 @@ public class App {
         equipClassInfoTop.setOpaque(false);
         equipClassInfoTop.add(equipClassInfoTitle, BorderLayout.NORTH);
         equipClassInfoTop.add(equipClassInfoText, BorderLayout.CENTER);
-        equipClassInfoPanel.add(equipClassInfoTop, BorderLayout.NORTH);
+        equipClassInfoPanel.add(infoScroll(equipClassInfoTop, equipClassInfoText), BorderLayout.CENTER);
         JPanel equipClassInfoWrap = new JPanel(new BorderLayout());
         equipClassInfoWrap.setBackground(BG_DARK);
         equipClassInfoWrap.setBorder(new EmptyBorder(10, 10, 10, 15));
@@ -5662,7 +5690,7 @@ public class App {
         equipClassDetailInfoTop.setOpaque(false);
         equipClassDetailInfoTop.add(equipClassDetailInfoTitle, BorderLayout.NORTH);
         equipClassDetailInfoTop.add(equipClassDetailInfoText, BorderLayout.CENTER);
-        equipClassDetailInfoPanel.add(equipClassDetailInfoTop, BorderLayout.NORTH);
+        equipClassDetailInfoPanel.add(infoScroll(equipClassDetailInfoTop, equipClassDetailInfoText), BorderLayout.CENTER);
         JPanel equipClassDetailInfoWrap = new JPanel(new BorderLayout());
         equipClassDetailInfoWrap.setBackground(BG_DARK);
         equipClassDetailInfoWrap.setBorder(new EmptyBorder(10, 10, 10, 15));
@@ -6703,10 +6731,11 @@ public class App {
         public void layoutContainer(Container parent) {
             Insets in = parent.getInsets();
             int avail = parent.getWidth() - in.left - in.right;
-            int x = in.left + Math.max(0, (avail - maxWidth) / 2);
+            int w = Math.min(Math.max(maxWidth, avail), UiZoom.wide(maxWidth, avail)); // the Settings screen width widens it
+            int x = in.left + Math.max(0, (avail - w) / 2);
             int availH = parent.getHeight() - in.top - in.bottom;
             for (Component c : parent.getComponents()) {
-                c.setBounds(x, in.top, maxWidth, Math.max(availH, c.getPreferredSize().height));
+                c.setBounds(x, in.top, w, Math.max(availH, c.getPreferredSize().height));
             }
         }
     }

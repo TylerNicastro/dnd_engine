@@ -908,8 +908,36 @@ static String ordinal(int n) {
 // Spellcasting progression (2024 PHB). Nothing here names a class: ClassData.apply() registers every casting class
 // (key = class name) and every subclass with its own spellcasting (key = "Class:Subclass") from their Magic settings.
 // ===============================================================
-static final String FULL = "FULL", HALF = "HALF", THIRD = "THIRD", PACT = "PACT";
+static final String FULL = "FULL", HALF = "HALF", THIRD = "THIRD", PACT = "PACT", CUSTOM = "CUSTOM", NONE = "NONE";
 static final String PREPARED = "Prepared", LEARNED = "Learned", SPELLBOOK = "Spellbook";
+// After a Long Rest a caster can change: any number of its prepared spells, one of them, or none (only on level up)
+static final String SWAP_ANY = "Any number", SWAP_ONE = "One spell", SWAP_NONE = "None";
+static final String[] REST_SWAPS = {SWAP_ANY, SWAP_ONE, SWAP_NONE};
+static final String RITUAL_NONE = "None", RITUAL_PREPARED = "Prepared Ritual spells", RITUAL_BOOK = "Ritual spells in its spellbook",
+        RITUAL_LIST = "Any Ritual spell on its lists";
+static final String[] RITUALS = {RITUAL_NONE, RITUAL_PREPARED, RITUAL_BOOK, RITUAL_LIST};
+static final String[] FOCUSES = {"None", "Arcane Focus", "Druidic Focus", "Holy Symbol", "Musical Instrument", "Artisan's Tools",
+        "Arcane Focus or Holy Symbol", "Any spellcasting focus"};
+
+// The rest of a caster's Magic settings (ClassData.registerCaster): custom slot tables, replacements per level and so on.
+// Every table is indexed by class level - 1.
+static final class Rules {
+    int[][] slots;                 // Custom progression: slots of spell levels 1-9 at each class level
+    String multiclass = FULL;      // Custom progression: how its levels count toward the shared multiclass slot table
+    int[] pactSlots, pactLevels;   // Pact Magic: slot count and slot level at each class level (null = the 2024 Warlock table)
+    int[] cantripSwaps, spellSwaps; // cantrips / prepared spells it can replace when it gains that class level
+    String restSwap = SWAP_ANY, ritual = RITUAL_NONE, focus = "None";
+}
+
+static final Map<String, Rules> RULES = new LinkedHashMap<>();
+
+static Rules rules(String key) {
+    Rules r = RULES.get(key);
+    if (r != null) return r;
+    r = new Rules();
+    if (LEARNED.equals(CASTER_STYLE.get(key))) r.restSwap = SWAP_NONE;
+    return r;
+}
 
 static final Map<String, String> CASTING_ABILITY = new LinkedHashMap<>();
 static final Map<String, String> CASTER_TYPE = new LinkedHashMap<>();   // FULL / HALF / THIRD / PACT
@@ -952,6 +980,37 @@ static boolean isPact(String key) {
     return PACT.equals(CASTER_TYPE.get(key));
 }
 
+static boolean isCustom(String key) {
+    return CUSTOM.equals(CASTER_TYPE.get(key));
+}
+
+// Cantrips / prepared spells a caster may replace on reaching `classLevel` (default 1 each, as in the 2024 rules)
+static int cantripSwaps(String key, int classLevel) {
+    int[] t = rules(key).cantripSwaps;
+    return t == null ? 1 : t[idx(classLevel)];
+}
+
+static int spellSwaps(String key, int classLevel) {
+    int[] t = rules(key).spellSwaps;
+    return t == null ? 1 : t[idx(classLevel)];
+}
+
+static String restSwap(String key) {
+    return rules(key).restSwap;
+}
+
+// The sheet's line about changing spells, from the class's caster type and Magic settings
+static String changeRule(String key, String cls) {
+    String rest = restSwap(key);
+    String lv = spellSwaps(key, 2) == 1 ? "one of these spells" : spellSwaps(key, 2) + " of these spells";
+    String base = SWAP_ANY.equals(rest)
+            ? (isPreparedFromBook(key) ? "After a Long Rest you can change your prepared spells to any spells in your spellbook."
+                    : "After a Long Rest you can change your prepared spells to other " + cls + " spells.")
+            : SWAP_ONE.equals(rest) ? "After a Long Rest you can replace one prepared spell with another " + cls + " spell."
+            : "You change these spells only when you gain a " + cls + " level.";
+    return base + " When you gain a " + cls + " level you can replace " + lv + " (the class's table sets how many at each level).";
+}
+
 static int spellbookStart(String key) {
     int[] b = SPELLBOOK_SIZE.get(key);
     return b == null ? 6 : b[0];
@@ -982,6 +1041,22 @@ static int cantripsKnown(String key, int classLevel) {
 static int preparedCount(String key, int classLevel) {
     int[] t = PREPARED_BY_LEVEL.get(key);
     return (t == null || classLevel < 1) ? 0 : t[idx(classLevel)];
+}
+
+// Pact Magic slots for a character's casting classes: {slot count, slot level}. Pact levels from several classes add up;
+// a class with its own Pact table (Magic tab) supplies the numbers.
+static int[] pactSlots(Map<String, Integer> casterLevels) {
+    int n = pactLevel(casterLevels);
+    if (n < 1) return new int[]{0, 0};
+    Rules custom = null;
+    int best = -1;
+    for (Map.Entry<String, Integer> en : casterLevels.entrySet()) {
+        if (!isPact(en.getKey())) continue;
+        Rules r = RULES.get(en.getKey());
+        if (r != null && r.pactSlots != null && en.getValue() > best) { custom = r; best = en.getValue(); }
+    }
+    if (custom == null) return new int[]{pactSlotCount(n), pactSlotLevel(n)};
+    return new int[]{custom.pactSlots[idx(n)], Math.max(0, Math.min(9, custom.pactLevels[idx(n)]))};
 }
 
 static int pactSlotCount(int pactLevel) {
@@ -1016,7 +1091,18 @@ private static int singleCasterLevel(String type, int classLevel) {
 static int maxSpellLevel(String key, int classLevel) {
     String type = CASTER_TYPE.get(key);
     if (type == null || classLevel < 1) return 0;
-    if (PACT.equals(type)) return pactSlotLevel(classLevel);
+    if (PACT.equals(type)) {
+        Map<String, Integer> one = new LinkedHashMap<>();
+        one.put(key, classLevel);
+        return pactSlots(one)[1];
+    }
+    if (CUSTOM.equals(type)) {
+        int[][] t = rules(key).slots;
+        if (t == null) return 0;
+        int max = 0;
+        for (int i = 0; i < 9; i++) if (t[idx(classLevel)][i] > 0) max = i + 1;
+        return max;
+    }
     int cl = singleCasterLevel(type, classLevel);
     if (cl < 1) return 0;
     return FULL_CASTER_SLOTS[idx(cl)].length;
@@ -1031,10 +1117,14 @@ static int casterLevel(Map<String, Integer> casterLevels) {
         String type = CASTER_TYPE.get(en.getKey());
         if (type != null && !PACT.equals(type) && maxSpellLevel(en.getKey(), en.getValue()) > 0) casters.add(en);
     }
-    if (casters.size() == 1) return singleCasterLevel(CASTER_TYPE.get(casters.get(0).getKey()), casters.get(0).getValue());
+    if (casters.size() == 1) {
+        String type = CASTER_TYPE.get(casters.get(0).getKey());
+        return singleCasterLevel(CUSTOM.equals(type) ? FULL : type, casters.get(0).getValue());
+    }
     int total = 0;
     for (Map.Entry<String, Integer> en : casters) {
         String type = CASTER_TYPE.get(en.getKey());
+        if (CUSTOM.equals(type)) type = rules(en.getKey()).multiclass; // a custom table counts as its multiclass setting
         if (FULL.equals(type)) total += en.getValue();
         else if (HALF.equals(type)) total += (en.getValue() + 1) / 2;
         else if (THIRD.equals(type)) total += en.getValue() / 3;
@@ -1045,6 +1135,17 @@ static int casterLevel(Map<String, Integer> casterLevels) {
 // Spell slots per level (index 0 = level 1 slots) from the shared Spellcasting table
 static int[] spellSlots(Map<String, Integer> casterLevels) {
     int[] out = new int[9];
+    // a single class with a custom table uses that table directly
+    Map.Entry<String, Integer> only = null;
+    int count = 0;
+    for (Map.Entry<String, Integer> en : casterLevels.entrySet()) {
+        String type = CASTER_TYPE.get(en.getKey());
+        if (type != null && !PACT.equals(type) && maxSpellLevel(en.getKey(), en.getValue()) > 0) { only = en; count++; }
+    }
+    if (count == 1 && isCustom(only.getKey())) {
+        System.arraycopy(rules(only.getKey()).slots[idx(only.getValue())], 0, out, 0, 9);
+        return out;
+    }
     int cl = casterLevel(casterLevels);
     if (cl < 1) return out;
     int[] row = FULL_CASTER_SLOTS[idx(cl)];
