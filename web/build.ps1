@@ -20,6 +20,18 @@ Write-Host "Packaging web/dnd_engine.jar..."
 jar --create --file (Join-Path $Web "dnd_engine.jar") --main-class App -C $Classes .
 if ($LASTEXITCODE -ne 0) { throw "jar failed" }
 
+Write-Host "Creating versioned browser app bundle..."
+$VersionFile = Join-Path $Web "app-version.txt"
+$PreviousHash = ""
+if (Test-Path $VersionFile) { $PreviousHash = (Get-Content $VersionFile -Raw).Trim() }
+$AppHash = (Get-FileHash (Join-Path $Web "dnd_engine.jar") -Algorithm SHA256).Hash.ToLowerInvariant()
+Copy-Item (Join-Path $Web "dnd_engine.jar") (Join-Path $Web "dnd_engine-$AppHash.jar") -Force
+[System.IO.File]::WriteAllText($VersionFile, "$AppHash`n", [System.Text.Encoding]::ASCII)
+if ($PreviousHash -match "^[0-9a-f]{64}$" -and $PreviousHash -ne $AppHash) {
+    $PreviousJar = Join-Path $Web "dnd_engine-$PreviousHash.jar"
+    if (Test-Path $PreviousJar) { Remove-Item -Force $PreviousJar }
+}
+
 Write-Host "Copying data files..."
 Copy-Item (Join-Path $Root "weapons.json"), (Join-Path $Root "spells.json"), (Join-Path $Root "beasts.json"), (Join-Path $Root "classes.json") $Web
 $Art = Join-Path $Root "art"

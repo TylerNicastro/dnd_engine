@@ -301,8 +301,8 @@
   }
 
   // ---------------- CheerpJ app ----------------
-  // CheerpJ's /app/ mount is the web server root, so on a GitHub Pages project site (/dnd_engine/)
-  // the jar lives at /app/dnd_engine/dnd_engine.jar. Derive it from the page URL so any host path works.
+  // CheerpJ's /app/ mount is the web server root. Use the build hash in the JAR filename
+  // so browser and runtime caches can't keep launching an older app after a rebuild.
   var SITE_DIR = location.pathname.replace(/[^/]*$/, "");
   var APP_DIR = "/app" + SITE_DIR;
   var runtimePromise = null, launched = false;
@@ -342,7 +342,14 @@
       window.cheerpjCreateDisplay(-1, -1, document.getElementById("display"));
       // Hide our overlay once CheerpJ has its display up; it shows its own progress while the app loads
       setTimeout(function () { stage("none"); }, 400);
-      return window.cheerpjRunJar(APP_DIR + "dnd_engine.jar", "--web", "--data=" + APP_DIR);
+      return fetch(SITE_DIR + "app-version.txt", { cache: "no-store" }).then(function (response) {
+        if (!response.ok) throw new Error("Couldn't load the app build version (HTTP " + response.status + ").");
+        return response.text();
+      }).then(function (hash) {
+        hash = hash.trim();
+        if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error("The app build version is invalid. Rebuild the web app and try again.");
+        return window.cheerpjRunJar(APP_DIR + "dnd_engine-" + hash + ".jar", "--web", "--data=" + APP_DIR);
+      });
     }).catch(function (err) {
       launched = false;
       stage("error", (err && err.message) || String(err));

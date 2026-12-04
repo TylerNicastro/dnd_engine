@@ -24,6 +24,18 @@ javac --release 11 -encoding UTF-8 -d "$CLASSES" "$ROOT"/src/*.java
 echo "Packaging web/dnd_engine.jar..."
 jar --create --file "$WEB/dnd_engine.jar" --main-class App -C "$CLASSES" .
 
+echo "Creating versioned browser app bundle..."
+PREVIOUS_HASH=""
+if [ -f "$WEB/app-version.txt" ]; then
+  IFS= read -r PREVIOUS_HASH < "$WEB/app-version.txt" || true
+fi
+APP_HASH="$(sha256sum "$WEB/dnd_engine.jar" | cut -d ' ' -f 1)"
+cp "$WEB/dnd_engine.jar" "$WEB/dnd_engine-$APP_HASH.jar"
+printf '%s\n' "$APP_HASH" > "$WEB/app-version.txt"
+if [[ "$PREVIOUS_HASH" =~ ^[[:xdigit:]]{64}$ && "$PREVIOUS_HASH" != "$APP_HASH" ]]; then
+  rm -f "$WEB/dnd_engine-$PREVIOUS_HASH.jar"
+fi
+
 echo "Copying data files..."
 cp "$ROOT/weapons.json" "$ROOT/spells.json" "$ROOT/beasts.json" "$ROOT/classes.json" "$WEB/"
 if [ -d "$ROOT/art" ]; then
