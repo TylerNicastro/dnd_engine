@@ -195,6 +195,7 @@ private ClassEditor(Host host, Map<String, Object> existing, boolean isNew, bool
     shell.add(bottom, BorderLayout.SOUTH);
 
     FeatureSchema.resourceNames = this::resourceNamesNow;
+    FeatureSchema.featureNames = this::featureNamesNow;
     refreshSubclassTab();
     showTab(TAB_BASE);
     host.show(shell);
@@ -923,6 +924,18 @@ private JComponent buildResources() {
     form.add(resourcesUI.panel);
     collectors.put(TAB_RES, () -> a.put("resources", resourcesUI.read()));
     return form;
+}
+
+// Ability names (the class's and its subclasses', options included) for "Under Effect" conditions
+private List<String> featureNamesNow() {
+    List<String> out = new ArrayList<>();
+    java.util.function.Consumer<ClassFeatures.Feature> add = f -> {
+        if (!f.name.isEmpty() && !out.contains(f.name)) out.add(f.name);
+        for (ClassFeatures.Feature it : f.items) if (!it.name.isEmpty() && !out.contains(it.name)) out.add(it.name);
+    };
+    for (ClassFeatures.Feature f : featuresNow()) add.accept(f);
+    for (Map<String, Object> s : CustomAssets.entries(a, "subclasses")) for (ClassFeatures.Feature f : ClassFeatures.fromAsset(s)) add.accept(f);
+    return out;
 }
 
 // Resource names the abilities can spend (the class's and every subclass's), plus abilities that have their own uses

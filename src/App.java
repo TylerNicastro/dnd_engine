@@ -1075,6 +1075,15 @@ public class App {
             rebuildCharacterListHolder[0].run();
         });
         bottomBar.add(testButton);
+        // Debug / testing: a level 20 character for every official class and subclass
+        JButton l20Button = new JButton("+ Level 20 Test Characters");
+        styleSecondaryButton(l20Button);
+        l20Button.setToolTipText("Adds a level 20 character for every class and subclass (\"L20 ...\"; any already in the list are skipped)");
+        l20Button.addActionListener(e -> {
+            TestCharacters.addLevel20();
+            rebuildCharacterListHolder[0].run();
+        });
+        bottomBar.add(l20Button);
         panel.add(bottomBar, BorderLayout.SOUTH);
 
         return panel;

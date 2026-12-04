@@ -59,7 +59,7 @@ import java.util.List;
 // Movement: 5 ft. per square (diagonals too), Water squares cost double, walls / closed doors / windows block,
 // open doors don't, and corners can't be cut. Clear (no floor) and Pit squares can't be entered. Creatures can
 // pass through allies (same team) but not enemies, and can't end their move in another creature's space.
-class CombatPanel {
+class CombatPanel implements FeatureRuntime.Host {
 
 static final int TEAMS = 10;
 static final Color[] TEAM_COLORS = {
@@ -144,6 +144,12 @@ static class Tok {
     Map<String, String> featureTurn = new LinkedHashMap<>();  // feature key -> turn key it was last used on (once per turn)
     boolean sustained;          // attacked / forced a save / extended since its last turn ended (keeps Rage going)
     int extraStrikes;           // Unarmed Strikes it can still make this turn without the action (Flurry of Blows, Martial Arts)
+    // FeatureRuntime: this turn's actions and movement, free attacks / movement granted by features, event counters
+    // (Event Since Your Last Turn: counts now, and at the end of its last turn) and whether it has had a turn this combat
+    Set<String> turnActions = new HashSet<>();
+    int movedFt, straightFt, freeMove, extraAttacks;
+    Map<String, Integer> events = new HashMap<>(), eventsBase = new HashMap<>();
+    boolean tookTurn;
     // animation only (not saved)
     double drawX = Double.NaN, drawY = Double.NaN; // drawn position while sliding (in squares)
     double shakeDx;             // sideways shake offset in pixels
@@ -159,6 +165,8 @@ static class Tok {
 
     Map<String, Integer> damageMods() {
         Map<String, Integer> m = DamageRules.effective(sourceMods, modOverrides);
+        // class features and their lasting effects (FeatureRuntime): Rage, Bear, Superior Defense...
+        if (FeatureRuntime.host != null && !OBJ.equals(kind)) for (Map.Entry<String, Integer> en : FeatureRuntime.affinities(this, null).entrySet()) m.merge(en.getKey(), en.getValue(), (x, y) -> x | y);
         // Resistance from class feature effects (Rage: Bludgeoning, Piercing, Slashing)
         for (CombatSpells.Effect e : effects) {
             for (String r : e.resist) m.merge(DamageRules.normalizeType(r), DamageRules.RESIST, (x, y) -> x | y);
@@ -272,6 +280,7 @@ private String lightKey = "";
 
 private final javax.swing.Timer saveTimer = new javax.swing.Timer(500, e -> persistNow());
 private final Random rng = new Random();
+private List<String> pendingDamageTypes = new ArrayList<>(); // damage types of the hit being dealt (features read them)
 
 CombatPanel(CardLayout outerLayout, JPanel outerCards, MapEditorPanel mapEditor) {
     this.outerLayout = outerLayout;
@@ -279,6 +288,7 @@ CombatPanel(CardLayout outerLayout, JPanel outerCards, MapEditorPanel mapEditor)
     this.mapEditor = mapEditor;
     Arrays.fill(teamNames, "");
     saveTimer.setRepeats(false);
+    FeatureRuntime.host = this; // class features act through this board (FeatureRuntime.Host)
 
     panel.setBackground(App.BG_DARK);
     inner.setBackground(App.BG_DARK);
@@ -587,6 +597,14 @@ private void loadState() {
             }
             t.sustained = CustomAssets.bool(m, "sustained");
             t.extraStrikes = Math.max(0, CustomAssets.intVal(m, "extraStrikes", 0));
+            // FeatureRuntime state
+            t.extraAttacks = Math.max(0, CustomAssets.intVal(m, "extraAttacks", 0));
+            t.freeMove = Math.max(0, CustomAssets.intVal(m, "freeMove", 0));
+            t.movedFt = Math.max(0, CustomAssets.intVal(m, "movedFt", 0));
+            t.events = new HashMap<>(intMap(m.get("events")));
+            t.eventsBase = new HashMap<>(intMap(m.get("eventsBase")));
+            t.tookTurn = CustomAssets.bool(m, "tookTurn");
+            t.turnActions = new HashSet<>(CustomAssets.list(m, "turnActions"));
             tokens.add(t);
         }
     }
@@ -631,6 +649,8 @@ private Tok byUid(String uid) {
 // Re-reads every token's character / NPC; drops tokens whose source is gone and keeps the rest on the map
 private void refreshSources() {
     Map<String, Map<?, ?>> pcs = new HashMap<>();
+    FeatureRuntime.clearCache(); // characters may have changed (features, choices)
+    FeatureRuntime.host = this;
     for (Object o : CharacterStorage.loadWithIds()) {
         if (o instanceof Map) pcs.put(CharacterStorage.recStr((Map<?, ?>) o, "id"), (Map<?, ?>) o);
     }
@@ -664,6 +684,7 @@ private boolean applySource(Tok t, Map<String, Map<?, ?>> pcs) {
     if (PC.equals(t.kind)) {
         Map<?, ?> rec = pcs.get(t.refId);
         if (rec == null) return false;
+        rec = FeatureRuntime.withFeatureStats(rec); // ability score increases from class features (Primal Champion)
         t.source = rec;
         t.sourceName = CharacterStorage.recStr(rec, "name");
         if (t.sourceName.isEmpty()) t.sourceName = "Unnamed Character";
@@ -713,6 +734,7 @@ private boolean applySource(Tok t, Map<String, Map<?, ?>> pcs) {
     // damage modifiers: an NPC's typed traits, or a character's species resistances (e.g. a Dwarf resists Poison)
     t.sourceMods = NPC.equals(t.kind) ? DamageRules.fromTraits(t.source) : SpeciesTraits.damageMods(t.source);
     applyForm(t); // Wild Shape: the creature form's size, Speed, AC, attacks and damage traits
+    if (PC.equals(t.kind)) t.attacks = FeatureRuntime.adjustAttacks(t, t.attacks); // class features: attack ability, damage types, reach, mastery
     // ammunition this token's attacks need but isn't tracking yet (combat-only copy; the sheet is never changed)
     for (WeaponRules.Attack a : t.attacks) if (!a.ammo.isEmpty() && !t.ammo.containsKey(a.ammo)) t.ammo.put(a.ammo, startingAmmo(t, a.ammo));
     if (!t.itemsLoaded) {
@@ -817,6 +839,13 @@ private void persistNow() {
         if (!t.featureTurn.isEmpty()) m.put("featureTurn", new LinkedHashMap<String, Object>(t.featureTurn));
         if (t.sustained) m.put("sustained", true);
         if (t.extraStrikes > 0) m.put("extraStrikes", t.extraStrikes);
+        if (t.extraAttacks > 0) m.put("extraAttacks", t.extraAttacks);
+        if (t.freeMove > 0) m.put("freeMove", t.freeMove);
+        if (t.movedFt > 0) m.put("movedFt", t.movedFt);
+        if (!t.events.isEmpty()) m.put("events", new LinkedHashMap<String, Object>(t.events));
+        if (!t.eventsBase.isEmpty()) m.put("eventsBase", new LinkedHashMap<String, Object>(t.eventsBase));
+        if (t.tookTurn) m.put("tookTurn", true);
+        if (!t.turnActions.isEmpty()) m.put("turnActions", new ArrayList<Object>(t.turnActions));
         tl.add(m);
     }
     asset.put("tokens", tl);
@@ -874,11 +903,12 @@ private String defaultStatus() {
 }
 
 private void cancelModes() {
-    boolean had = placing != null || moveMode || targeting != null || spellTargeting != null;
+    boolean had = placing != null || moveMode || targeting != null || spellTargeting != null || teleporting != null;
     if (targetingCast != null && targetingCast.refund != null) targetingCast.refund.run(); // True Strike cancelled: refund it
     targetingCast = null;
     targeting = null;
     spellTargeting = null;
+    teleporting = null;
     placing = null;
     placingLeft = 0;
     if (moveMode) setMoveMode(false);
@@ -1236,9 +1266,16 @@ private void showCombatSetup() {
         c.gridx = 5;
         JButton re = Tokens.smallButton("🎲", "Re-roll initiative for " + t.label);
         Runnable roll = () -> {
-            int d = rollD20();
-            rollLbl.setText("d20 " + d + " " + (t.initBonus >= 0 ? "+ " : "− ") + Math.abs(t.initBonus));
-            sp.setValue(d + t.initBonus);
+            // class features: Advantage (Feral Instinct), bonuses (Dread Ambusher), dice (Adventurer's Atlas)
+            FeatureRuntime.RollMods im = FeatureRuntime.initiativeMods(t);
+            int d1 = rollD20(), d2 = rollD20();
+            boolean adv = im.adv && !im.dis && !im.noAdv, dis = im.dis && !im.adv;
+            int d = adv ? Math.max(d1, d2) : dis ? Math.min(d1, d2) : d1;
+            int extra = im.flat + im.rollDice(rng);
+            rollLbl.setText("d20 " + d + (adv ? " (adv)" : dis ? " (dis)" : "") + " " + (t.initBonus >= 0 ? "+ " : "− ") + Math.abs(t.initBonus)
+                    + (extra != 0 ? (extra > 0 ? " + " : " − ") + Math.abs(extra) : ""));
+            rollLbl.setToolTipText(im.why.isEmpty() ? null : String.join("; ", im.why));
+            sp.setValue(d + t.initBonus + extra);
         };
         re.addActionListener(e -> roll.run());
         rerolls.add(roll);
@@ -1311,6 +1348,9 @@ private void beginCombat() {
     }
     sortOrder();
     round = 1;
+    // class features: Initiative triggers (Persistent Rage, Uncanny Metabolism...), pools that refill per combat, round 1
+    queueOffers(FeatureRuntime.combatStart(order));
+    queueOffers(FeatureRuntime.roundStart(1));
     active = null;
     for (Tok t : order) {
         if (!skipDefeated || !t.out()) {
@@ -1332,6 +1372,8 @@ private void endTurn() {
     if (!inCombat || order.isEmpty()) return;
     setMoveMode(false);
     spellTargeting = null;
+    if (active != null) queueOffers(FeatureRuntime.turnEnd(active)); // class features: end-of-turn triggers, effects ending
+    int roundBefore = round;
     if (active != null) onTurnEnd(active); // "end of its turn" spell effects and repeat saves
     int n = order.size();
     int i = Math.max(0, order.indexOf(active));
@@ -1342,6 +1384,7 @@ private void endTurn() {
         next = order.get(i);
         if (!skipDefeated || !next.out()) break;
     }
+    if (round != roundBefore) queueOffers(FeatureRuntime.roundStart(round));
     active = next;
     moveLeft = active.speed;
     startTurnActions();
@@ -1363,6 +1406,7 @@ private void endCombat() {
         // grapples, hiding and Help end with the fight
         for (CombatSpells.Effect e : new ArrayList<>(t.effects)) if (CombatActions.isActionEffect(e.spell)) removeEffect(t, e);
     }
+    queueOffers(FeatureRuntime.combatEnd());
     endShortSpellEffects(); // effects timed in rounds end with the fight; hour-long ones (Mage Armor, Longstrider...) stay
     setStatus("Combat ended. Back to placement: drag tokens freely, or Start Combat again. "
             + "Ammunition and spell slots used in the fight aren't removed from character sheets (mark used slots on the sheet's Spells tab).");
@@ -1373,7 +1417,7 @@ private void endCombat() {
 private void setMoveMode(boolean on) {
     if (on && animating) return;
     if (on) targeting = null;
-    moveMode = on && inCombat && active != null && moveLeft > 0 && !active.down() && CombatConditions.speedZeroBy(active.conditions).isEmpty();
+    moveMode = on && inCombat && active != null && moveLeft > 0 && !active.down() && CombatConditions.speedZeroBy(active.conditions).isEmpty() && !FeatureRuntime.speedZero(active);
     if (moveMode) {
         computeReach();
         setStatus(reach.isEmpty() ? active.label + " can't reach any open square from here."
@@ -1512,6 +1556,17 @@ private void moveActiveTo(int ax, int ay, int cost) {
     Tok mover = active;
     List<int[]> path = reachPath(ax, ay);
     moveLeft = Math.max(0, moveLeft - cost);
+    // class features read how far it moved this turn, and how far in a straight line
+    mover.movedFt += cost;
+    int run = 0, pdx = 9, pdy = 9;
+    for (int s = 1; s < path.size(); s++) {
+        int dx = path.get(s)[0] - path.get(s - 1)[0], dy = path.get(s)[1] - path.get(s - 1)[1];
+        run = dx == pdx && dy == pdy ? run + 5 : 5;
+        pdx = dx;
+        pdy = dy;
+    }
+    mover.straightFt = run;
+    mover.turnActions.add("Move");
     // hide the range overlay while sliding
     moveMode = false;
     reach = new HashMap<>();
@@ -1552,7 +1607,8 @@ private void animateStep(Tok mover, List<int[]> path, int i, int cost, Set<Tok> 
         return;
     }
     int[] from = path.get(i), to = path.get(i + 1);
-    if (!disengaged) {
+    boolean freeStep = mover.freeMove > 0; // movement a class feature granted without provoking (Tactical Shift, Withdraw...)
+    if (!disengaged && !freeStep) {
         // enemies whose reach this step leaves get one chance each (in initiative order)
         for (Tok e : order) {
             if (e == mover || asked.contains(e) || !e.hasReaction() || !hasMelee(e)) continue;
@@ -1576,6 +1632,7 @@ private void animateStep(Tok mover, List<int[]> path, int i, int cost, Set<Tok> 
     }
     slide(mover, from, to, () -> {
         boolean wasGreased = greaseUnder(mover) != null;
+        if (freeStep) mover.freeMove = Math.max(0, mover.freeMove - 5);
         mover.x = to[0];
         mover.y = to[1];
         dragGrappled(mover, to[0] - from[0], to[1] - from[1]);
@@ -1721,7 +1778,8 @@ private void offerOpportunityAttack(Tok mover, Tok e, Runnable resume) {
 // Cunning Action (Dash, Disengage, Hide), Patient Defense (Disengage), Step of the Wind (Dash). Returns the feature, or null.
 private static String bonusActionFeature(Tok t, String action) {
     if (!PC.equals(t.kind) || t.source == null || action == null) return null;
-    return ClassFeatures.bonusActions(t.source).get(action);
+    String via = ClassFeatures.bonusActions(t.source).get(action);
+    return via != null ? via : FeatureRuntime.bonusActions(t).get(action); // + features in force (Eagle while raging)
 }
 
 // Uses the action, or (a feature like Cunning Action) the Bonus Action. Returns what was used, or null if neither is free.
@@ -1746,6 +1804,7 @@ private String spendForAction(Tok t, String action) {
 private void doDash(Tok t) {
     String used = spendForAction(t, "Dash");
     if (used == null) return;
+    t.turnActions.add("Dash");
     moveLeft += t.speed;
     setStatus(t.label + " Dashes (" + used + "): +" + t.speed + " ft., " + moveLeft + " ft. of movement left.");
     if (moveMode) computeReach();
@@ -1756,6 +1815,7 @@ private void doDash(Tok t) {
 private void doDisengage(Tok t) {
     String used = spendForAction(t, "Disengage");
     if (used == null) return;
+    t.turnActions.add("Disengage");
     disengaged = true;
     setStatus(t.label + " Disengages (" + used + "): moving this turn won't provoke opportunity attacks.");
     persistSoon();
@@ -1764,6 +1824,7 @@ private void doDisengage(Tok t) {
 
 private void doDodge(Tok t) {
     if (spendForAction(t, false) == null) return;
+    t.turnActions.add("Dodge");
     t.dodging = true;
     setStatus(t.label + " Dodges: attacks against it have Disadvantage until its next turn, and it has Advantage on DEX saves.");
     persistSoon();
@@ -1790,6 +1851,7 @@ private void startTurnActions() {
             note(active.label + "'s readied action (" + active.readyTrigger + ") lapses.");
             clearReady(active);      // a readied action lasts until the start of your next turn
         }
+        queueOffers(FeatureRuntime.turnStart(active)); // class features: start-of-turn triggers and per-turn uses
         onTurnStart(active);         // spell effects: durations, start-of-turn damage, Heroism...
         startOfTurnDying(active);    // dying characters roll a death saving throw
     }
@@ -1817,7 +1879,7 @@ static boolean isUnarmed(WeaponRules.Attack a) {
 // Can `t` make this attack now: Attack action attacks, the Light extra attack, or a granted Unarmed Strike (Flurry of Blows)
 private boolean canUseAttack(Tok t, WeaponRules.Attack a) {
     if (a.offHand) return canBonusAttack(t);
-    return canMainAttack() || (t.extraStrikes > 0 && isUnarmed(a));
+    return canMainAttack() || (t.extraStrikes > 0 && isUnarmed(a)) || t.extraAttacks > 0;
 }
 
 private static int gapCells(int a, int as, int b, int bs) {
@@ -1889,7 +1951,8 @@ static int darkvisionOf(Tok t) {
     if (t.source == null || OBJ.equals(t.kind)) return 0;
     if (PC.equals(t.kind)) { // a Wild Shape form sees at least as far as the character
         Map<String, Object> form = formOf(t);
-        return Math.max(SpeciesTraits.darkvision(t.source), form == null ? 0 : CustomAssets.intVal(form, "darkvision", 0));
+        int dv = Math.max(SpeciesTraits.darkvision(t.source), form == null ? 0 : CustomAssets.intVal(form, "darkvision", 0));
+        return Math.max(dv, FeatureRuntime.host == null ? 0 : FeatureRuntime.sense(t, FeatureSchema.V_DARKVISION)); // + lasting / conditional features (The Third Eye)
     }
     return CustomAssets.intVal(t.source, "darkvision", 0);
 }
@@ -1919,9 +1982,12 @@ private int levelAt(Tok t) {
 
 // Can `viewer` see `target`? Needs line of sight, and the target mustn't be in Darkness (to the viewer's eyes).
 // Blinded / Invisible are handled by CombatConditions.
-private boolean canSee(Tok viewer, Tok target) {
+public boolean canSee(Tok viewer, Tok target) {
     if (OBJ.equals(viewer.kind)) return false;
     if (lineOfSight(viewer, target)[0] == 1) return false;
+    // Blindsight / Truesight from class features: sees within range regardless of light and fog
+    int sense = Math.max(FeatureRuntime.sense(viewer, FeatureSchema.V_BLINDSIGHT), FeatureRuntime.sense(viewer, FeatureSchema.V_TRUESIGHT));
+    if (sense > 0 && distanceFt(viewer, target) <= sense) return true;
     if (fogBetween(viewer, target)) return false; // Fog Cloud: Heavily Obscured
     return perceivedLevel(viewer, target) < Lighting.DARK;
 }
@@ -2124,13 +2190,20 @@ TargetCheck checkTarget(Tok att, Tok target, WeaponRules.Attack atk) {
         tc.notes.add(target.label + " is Dodging: attacks against it have Disadvantage.");
     }
     spellAttackEffects(att, target, tc);
-    // Reckless Attack: Advantage on attack rolls using Strength
+    // older saves: Reckless Attack stored on the effect
     for (CombatSpells.Effect e : att.effects) {
         if (e.feature && e.recklessAtk && "STR".equals(atk.ability)) {
             tc.advantage = true;
             tc.notes.add(e.spell + ": Advantage on this Strength attack.");
             break;
         }
+    }
+    // class features and their lasting effects (FeatureRuntime): Advantage / Disadvantage from the attacker's and the target's side
+    if (!OBJ.equals(target.kind)) {
+        FeatureRuntime.RollMods fm = FeatureRuntime.attackMods(att, target, atk, false, tc.ranged);
+        if (fm.adv) tc.advantage = true;
+        if (fm.dis) tc.disadvantage = true;
+        for (String w : fm.why) if (w.contains("Advantage") || w.contains("Disadvantage")) tc.notes.add(w + ".");
     }
     int mask = target.damageMods().getOrDefault(DamageRules.normalizeType(atk.damageType), 0);
     if (mask != 0) tc.notes.add(target.label + " is " + DamageRules.levelName(mask).toLowerCase() + " to " + atk.damageType.toLowerCase() + " damage.");
@@ -2290,16 +2363,23 @@ private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.A
     final boolean usedBonus = cast == null && !reaction && atk.offHand;
     // a granted Unarmed Strike (Flurry of Blows, Martial Arts) once the Attack action's attacks are spent
     final boolean usedStrike = cast == null && !reaction && !usedBonus && isUnarmed(atk) && !canMainAttack() && att.extraStrikes > 0;
-    final boolean startedAttackAction = cast == null && !reaction && !usedBonus && !usedStrike && !attackAction;
-    if (!OBJ.equals(target.kind) && (att.team < 0 || target.team != att.team)) att.sustained = true; // attacking an enemy extends Rage
+    // an attack a feature granted this turn (War Priest, Battle Magic, Flurry-style grants of weapon attacks)
+    final boolean usedExtra = cast == null && !reaction && !usedBonus && !usedStrike && !canMainAttack() && att.extraAttacks > 0;
+    final boolean startedAttackAction = cast == null && !reaction && !usedBonus && !usedStrike && !usedExtra && !attackAction;
+    if (!OBJ.equals(target.kind) && (att.team < 0 || target.team != att.team)) {
+        att.sustained = true; // attacking an enemy extends Rage (older saves)
+        FeatureRuntime.count(att, FeatureSchema.V_ATTACKED); // Event Since Your Last Turn: Attacked an Enemy
+    }
     if (cast == null) {
         if (usedBonus) bonusAttackUsed = true;
         else if (usedStrike) att.extraStrikes--;
+        else if (usedExtra) att.extraAttacks--;
         else if (!reaction) {
             attacksLeft = Math.max(0, attacksLeft - 1);
             if (startedAttackAction) {
                 actionUsed = true;   // taking the Attack action
                 attackAction = true;
+                att.turnActions.add("Attack");
             }
         }
     }
@@ -2341,19 +2421,53 @@ private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.A
         }
     }
     if (atk.weapon != null && CombatSpells.has(att.effects, "Divine Favor")) parts.add(new DmgPart("Divine Favor", "Radiant", 1, 4, 0));
-    // Rage: + damage on attacks using Strength (weapon or Unarmed Strike)
+    // older saves: Rage's bonus stored on the effect itself
     if (cast == null && "STR".equals(atk.ability)) {
         Set<String> seenFx = new HashSet<>();
         for (CombatSpells.Effect e : att.effects) {
             if (e.feature && e.meleeDmg != 0 && seenFx.add(e.spell)) parts.add(new DmgPart(e.spell, atk.damageType, 0, 0, e.meleeDmg));
         }
     }
-    // once-per-turn extra damage from class features (Sneak Attack); it's added in the roll overlay while it qualifies
-    final ClassFeatures.Active onHit = !isObj && weaponAttack && PC.equals(att.kind) ? onHitFeature(att) : null;
-    final DmgPart onHitPart = onHit == null ? null : new DmgPart(onHit.f.name, atk.damageType,
-            onHit.f.hitDice.count(att.source, onHit.clsLevel), onHit.f.hitDice.sides(att.source, onHit.clsLevel), onHit.f.hitDice.flat(att.source, onHit.clsLevel));
-    final boolean[] onHitWanted = {true};
-    // Bardic Inspiration (or another die effect): added after a miss, used up
+    // the feature runtime's view of this attack: one event that moves through the roll's moments (before the d20,
+    // after it, once it hits or misses, the damage roll); features read it and write what they change into it
+    final FeatureRuntime.Event fev = FeatureRuntime.attackEvent(att, target, atk, cast != null, tc.ranged);
+    fev.opportunity = reaction && cast == null;
+    fev.spellSource = cast != null && cast.source != null ? cast.source : "";
+    fev.cantrip = cast != null && cast.spell.level == 0;
+    fev.spellLevel = cast != null ? cast.slot : 0;
+    if (cast != null) fev.spellName = cast.def.name;
+    final FeatureRuntime.RollMods fm = isObj ? new FeatureRuntime.RollMods()
+            : cast != null ? FeatureRuntime.spellAttackMods(att, target, atk, fev.spellSource, tc.ranged) : FeatureRuntime.attackMods(att, target, atk, false, tc.ranged);
+    final int[] featHit = {fm.flat + fm.rollDice(rng)}; // feature bonuses to the attack roll (rolled with the d20)
+    // always-on damage bonuses from class features and their effects (Rage, Potent Spellcasting...)
+    if (!isObj) {
+        List<String> bw = new ArrayList<>();
+        int fb = FeatureRuntime.damageBonus(att, target, atk, cast != null, fev.cantrip, fev.spellName, fev.spellSource, atk.damageType, bw);
+        if (fb != 0) parts.add(new DmgPart(String.join(", ", bw), atk.damageType, 0, 0, fb));
+    }
+    // triggered features: offered or applied as the roll goes (see buildSpellRow); `wanted` = riders ticked for the hit
+    final Map<FeatureRuntime.Offer, Boolean> wanted = new LinkedHashMap<>();
+    final List<FeatureRuntime.Offer>[] riderList = new List[]{null};
+    final boolean[] riderHit = {false};
+    final Set<String> usedHere = new HashSet<>();
+    final List<FeatureRuntime.Offer> startOffers = new ArrayList<>();
+    if (!isObj) {
+        fev.timing = FeatureRuntime.T_START;
+        fev.adv = tc.advantage && !tc.disadvantage;
+        fev.dis = tc.disadvantage && !tc.advantage;
+        for (FeatureRuntime.Offer o : FeatureRuntime.offersFor(fev)) {
+            if (o.auto) FeatureRuntime.apply(o);
+            else startOffers.add(o);
+        }
+        if (fev.advAdded) tc.advantage = true;
+        if (fev.disAdded) tc.disadvantage = true;
+        if (fev.cancelDis) tc.disadvantage = false;
+    }
+    boolean advNow = tc.advantage && !fm.noAdv && !fev.cancelAdv;
+    if (fm.noAdv && tc.advantage) tc.notes.add("Advantage is cancelled (" + String.join(", ", fm.why) + ").");
+    mode[0] = advNow && !tc.disadvantage ? 1 : tc.disadvantage && !advNow ? 2 : 0;
+    final int extraAdded[] = {0}; // fev.extra entries already turned into damage parts
+    // Bardic Inspiration (or another held die): added after a miss, used up
     final int[] inspBonus = {0};
     final CombatSpells.Effect[] inspUsed = {null};
     if (cast != null && "True Strike".equals(cast.def.name) && cast.scale > 0) parts.add(new DmgPart("True Strike", "Radiant", cast.scale, 6, 0));
@@ -2438,6 +2552,8 @@ private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.A
     JButton[] modeButtons = new JButton[3];
     Runnable rollMods = () -> {
         for (int i = 0; i < rollDice.size(); i++) dieRolls[i] = rng.nextInt(Math.abs((Integer) rollDice.get(i)[0])) + 1;
+        featHit[0] = fm.flat + fm.rollDice(rng);
+        if (fm.min > 0) natural[0] = Math.max(natural[0], fm.min); // a lowest d20 from a feature (Trance of Order)
     };
     for (int i = 0; i < 3; i++) {
         final int m = i;
@@ -2531,15 +2647,16 @@ private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.A
     masteryLbl.setBorder(new EmptyBorder(8, 0, 0, 0));
     body.add(masteryLbl);
 
-    java.util.function.IntSupplier effAC = () -> target.ac + coverBonus;
+    java.util.function.IntSupplier effAC = () -> target.ac + coverBonus + fev.acBonus;
     java.util.function.IntSupplier rollTotal = () -> {
-        int s = natural[0] + atk.toHit + inspBonus[0];
+        int s = natural[0] + atk.toHit + inspBonus[0] + featHit[0] + fev.bonus;
         for (int i = 0; i < rollDice.size(); i++) s += (Integer) rollDice.get(i)[0] > 0 ? dieRolls[i] : -dieRolls[i];
         return s;
     };
     // Critical Hit range: 20, or lower from a class feature's "Critical Hit on" part (Champion's Improved Critical)
-    int critMin = PC.equals(att.kind) && att.source != null ? ClassFeatures.critRange(att.source) : 20;
-    java.util.function.BooleanSupplier isHit = () -> !sanctFail[0] && (natural[0] >= critMin || (natural[0] != 1 && rollTotal.getAsInt() >= effAC.getAsInt()));
+    int critMin = Math.min(fm.critMin, PC.equals(att.kind) && att.source != null ? ClassFeatures.critRange(att.source) : 20);
+    java.util.function.BooleanSupplier isHit = () -> !sanctFail[0] && !fev.negate
+            && (fev.forceHit || natural[0] >= critMin || (natural[0] != 1 && rollTotal.getAsInt() >= effAC.getAsInt()));
     java.util.function.BooleanSupplier isCrit = () -> isHit.getAsBoolean() && (natural[0] >= critMin || tc.autoCrit);
 
     rollDmg.addActionListener(e -> {
@@ -2573,8 +2690,20 @@ private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.A
             String why = DamageRules.explain(Math.max(0, p.total), p.type, targetMods);
             bits.add(t + (p.type.isEmpty() ? "" : " " + p.type.toLowerCase()) + (why.isEmpty() ? "" : " [" + why + "]"));
         }
+        // features that cut the hit's damage (Uncanny Dodge halves it, Deflect Attacks / Parry reduce it)
+        if (fev.halve && taken > 0) {
+            bits.add("halved");
+            taken /= 2;
+        }
+        if (fev.reduce > 0 && taken > 0) {
+            bits.add("−" + Math.min(taken, fev.reduce) + " reduced");
+            taken = Math.max(0, taken - fev.reduce);
+        }
+        pendingDamageTypes = new ArrayList<>();
+        for (DmgPart p : parts) if (!p.type.isEmpty() && !pendingDamageTypes.contains(p.type)) pendingDamageTypes.add(p.type);
         critDamage = isCrit.getAsBoolean(); // a Critical Hit on a dying character is two death save failures
         int lost = dealDamage(target, taken, att, atk.melee && !tc.ranged);
+        pendingDamageTypes = new ArrayList<>();
         critDamage = false;
         applied[0] = true;
         setStatus(att.label + " hits " + target.label + " for " + String.join(" + ", bits) + " damage"
@@ -2614,11 +2743,13 @@ private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.A
         } else if (reaction) att.reactionsUsed = Math.max(0, att.reactionsUsed - 1);
         else if (usedBonus) bonusAttackUsed = false;
         else if (usedStrike) att.extraStrikes++;
+        else if (usedExtra) att.extraAttacks++;
         else {
             attacksLeft++;
             if (startedAttackAction) {
                 actionUsed = false;
                 attackAction = false;
+                att.turnActions.remove("Attack");
             }
         }
         if (usedAmmo) changeAmmo(att, atk.ammo, 1);
@@ -2645,6 +2776,36 @@ private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.A
         persistSoon();
         refreshSide();
     };
+    // the runtime's event follows the roll as it stands
+    Runnable syncEv = () -> {
+        fev.natural = natural[0];
+        fev.total = rollTotal.getAsInt() - fev.bonus;
+        fev.dc = effAC.getAsInt();
+        fev.adv = mode[0] == 1;
+        fev.dis = mode[0] == 2;
+        fev.success = isHit.getAsBoolean();
+        fev.crit = isCrit.getAsBoolean();
+        fev.hasOutcome = true;
+    };
+    // ticked riders (Sneak Attack, maneuvers, Stunning Strike, Uncanny Dodge...) are used; their extra dice join the damage
+    Runnable useRiders = () -> {
+        syncEv.run();
+        fev.timing = FeatureRuntime.T_AFTER;
+        for (Map.Entry<FeatureRuntime.Offer, Boolean> en : new ArrayList<>(wanted.entrySet())) {
+            FeatureRuntime.Offer o = en.getKey();
+            if (!en.getValue() || o.applied || usedHere.contains(o.a.key()) || (!o.auto && !stillOffered(o))) continue;
+            usedHere.add(o.a.key());
+            FeatureRuntime.apply(o);
+        }
+        boolean crit = isCrit.getAsBoolean();
+        for (int i = extraAdded[0]; i < fev.extra.size(); i++) {
+            FeatureRuntime.Extra x = fev.extra.get(i);
+            DmgPart p = new DmgPart(x.label, x.type == null || x.type.isEmpty() ? atk.damageType : x.type, x.count, x.sides, x.bonus);
+            parts.add(p);
+            if (rolledDmg[0]) p.roll(rng, crit);
+        }
+        extraAdded[0] = fev.extra.size();
+    };
     JButton done = App.overlayButton("Done", true);
     done.addActionListener(e -> {
         // apply automatically: a hit deals its damage (rolled now if needed); a Graze miss deals the ability modifier
@@ -2653,17 +2814,18 @@ private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.A
             applySmite.accept(readySmite); // the readied smite lands with this hit
         }
         if (!applied[0] && hitNow) {
+            // the ticked hit riders land first (their extra dice join the damage; saves and conditions happen now)
+            useRiders.run();
             if (!rolledDmg[0]) rollDmg.doClick();
             apply.doClick();
-            if (onHitPart != null && parts.contains(onHitPart)) { // Sneak Attack: once per turn (homebrew versions may cost uses)
-                att.featureTurn.put(onHit.key(), turnKey());
-                spendFeatureUses(att, featuresOf(att), onHit, onHit.f.cost);
-            }
-        } else if (!applied[0] && weaponAttack && cast == null && !sanctFail[0] && "Graze".equals(atk.mastery) && atk.abilityMod > 0) {
-            graze.doClick();
         } else if (!applied[0]) {
-            setStatus(sanctFail[0] ? att.label + " fails the Sanctuary save: the attack on " + target.label + " is lost."
-                    : att.label + "'s " + (cast != null ? atk.name : "attack") + " on " + target.label + " misses.");
+            useRiders.run(); // riders that answer a miss (Studied Attacks, Riposte)
+            if (weaponAttack && cast == null && !sanctFail[0] && "Graze".equals(atk.mastery) && atk.abilityMod > 0) {
+                graze.doClick();
+            } else {
+                setStatus(sanctFail[0] ? att.label + " fails the Sanctuary save: the attack on " + target.label + " is lost."
+                        : att.label + "'s " + (cast != null ? atk.name : "attack") + " on " + target.label + " misses.");
+            }
         }
         close[0].run();
         refreshAll();
@@ -2720,50 +2882,123 @@ private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.A
                 spellRow.add(rl);
             }
         }
-        // Sneak Attack (or a homebrew once-per-turn hit bonus): included while it qualifies, can be switched off
-        if (onHitPart != null && !applied[0]) {
-            String why = onHitBlocker(att, target, atk, tc, onHit, mode[0]);
-            boolean include = why.isEmpty() && onHitWanted[0] && hit;
-            if (include && !parts.contains(onHitPart)) {
-                parts.add(onHitPart);
-                if (rolledDmg[0]) onHitPart.roll(rng, isCrit.getAsBoolean());
-            } else if (!include && parts.contains(onHitPart)) {
-                parts.remove(onHitPart);
+        // class features on this roll (FeatureRuntime): before the d20, after it (bonuses, AC, a new d20), and once it
+        // hits or misses (riders: ticked ones land with the hit; free ones start ticked)
+        if (!applied[0] && !isObj) {
+            syncEv.run();
+            List<JComponent> featButtons = new ArrayList<>();
+            for (FeatureRuntime.Offer o : startOffers) {
+                if (usedHere.contains(o.a.key()) || !stillOffered(o)) continue;
+                JButton fb = economyButton("⚡ " + (o.owner == att ? "" : o.owner.label + ": ") + o.name(), featureColor(o.economy), o.text());
+                fb.addActionListener(ev -> {
+                    usedHere.add(o.a.key());
+                    FeatureRuntime.apply(o);
+                    boolean a2 = (mode[0] == 1 || fev.advAdded) && !fev.cancelAdv, d2 = mode[0] == 2 || fev.disAdded;
+                    mode[0] = a2 && !d2 ? 1 : d2 && !a2 ? 2 : 0;
+                    rollD20s(d20, natural, mode[0]);
+                    rollMods.run();
+                    flushPrompts();
+                    render[0].run();
+                });
+                featButtons.add(fb);
             }
-            JCheckBox sneak = new JCheckBox("<html><b>" + App.escapeHtml(onHit.f.name) + "</b> +" + onHitPart.count + "d" + onHitPart.sides
-                    + (onHitPart.bonus != 0 ? WeaponRules.signed(onHitPart.bonus) : "") + " " + App.escapeHtml(atk.damageType.toLowerCase())
-                    + (why.isEmpty() ? (hit ? "" : " <span style='color:#aaa5a0'>(on a hit)</span>") : " <span style='color:#dc8c5c'>(" + App.escapeHtml(why) + ")</span>") + "</html>",
-                    why.isEmpty() && onHitWanted[0]);
-            sneak.setOpaque(false);
-            sneak.setForeground(App.TEXT_LIGHT);
-            sneak.setFont(new Font("SansSerif", Font.PLAIN, 12));
-            sneak.setEnabled(why.isEmpty());
-            sneak.setAlignmentX(Component.LEFT_ALIGNMENT);
-            sneak.setToolTipText(onHit.f.description);
-            sneak.addActionListener(ev -> {
-                onHitWanted[0] = sneak.isSelected();
-                render[0].run();
-            });
-            spellRow.add(sneak);
+            fev.timing = FeatureRuntime.T_END;
+            for (FeatureRuntime.Offer o : FeatureRuntime.offersFor(fev)) {
+                if (usedHere.contains(o.a.key())) continue;
+                if (o.auto) {
+                    usedHere.add(o.a.key());
+                    FeatureRuntime.apply(o);
+                    continue;
+                }
+                JButton fb = economyButton("⚡ " + (o.owner == att ? "" : o.owner.label + ": ") + o.name(), featureColor(o.economy), o.text());
+                fb.addActionListener(ev -> {
+                    usedHere.add(o.a.key());
+                    FeatureRuntime.apply(o);
+                    if (fev.reroll) {
+                        rollD20s(d20, natural, fev.rerollAdv ? 1 : mode[0]);
+                        rollMods.run();
+                        fev.bonus += fev.rerollBonus;
+                        fev.reroll = false;
+                    }
+                    if (fev.setNatural > 0) {
+                        natural[0] = fev.setNatural;
+                        d20[0] = new int[]{fev.setNatural};
+                        fev.setNatural = -1;
+                    }
+                    flushPrompts();
+                    render[0].run();
+                });
+                featButtons.add(fb);
+            }
+            // riders for the outcome as it stands
+            syncEv.run();
+            if (riderList[0] == null || riderHit[0] != hit) {
+                riderHit[0] = hit;
+                Map<String, Boolean> prev = new HashMap<>();
+                for (Map.Entry<FeatureRuntime.Offer, Boolean> en : wanted.entrySet()) prev.put(en.getKey().a.key() + "|" + en.getKey().owner.uid, en.getValue());
+                List<FeatureRuntime.Offer> l = new ArrayList<>();
+                fev.timing = FeatureRuntime.T_AFTER;
+                l.addAll(FeatureRuntime.offersFor(fev));
+                if (hit) {
+                    String ty = fev.type;
+                    fev.type = FeatureSchema.A_DAMAGE;
+                    fev.kind = "damage";
+                    l.addAll(FeatureRuntime.offersFor(fev));
+                    fev.type = ty;
+                    fev.kind = "attack";
+                }
+                wanted.clear();
+                Set<String> seenKeys = new HashSet<>();
+                for (FeatureRuntime.Offer o : l) {
+                    String k = o.a.key() + "|" + o.owner.uid;
+                    if (!seenKeys.add(k) || usedHere.contains(o.a.key())) continue;
+                    wanted.put(o, prev.getOrDefault(k, o.auto));
+                }
+                riderList[0] = l;
+            }
+            if (!featButtons.isEmpty()) {
+                JPanel fg = new JPanel(new GridLayout(0, 2, 6, 6));
+                fg.setOpaque(false);
+                fg.setAlignmentX(Component.LEFT_ALIGNMENT);
+                fg.setMaximumSize(new Dimension(460, 40 * ((featButtons.size() + 1) / 2)));
+                for (JComponent c : featButtons) fg.add(c);
+                spellRow.add(sectionCaption("CLASS FEATURES ON THIS ROLL"));
+                spellRow.add(fg);
+                spellRow.add(Box.createRigidArea(new Dimension(0, 6)));
+            }
+            if (!wanted.isEmpty()) {
+                spellRow.add(sectionCaption(hit ? "ON A HIT" : "ON A MISS"));
+                for (Map.Entry<FeatureRuntime.Offer, Boolean> en : wanted.entrySet()) {
+                    FeatureRuntime.Offer o = en.getKey();
+                    int left = FeatureRuntime.usesLeft(o.owner, o.a);
+                    String cost = (o.economy.isEmpty() ? "" : o.economy) + (left >= 0 ? (o.economy.isEmpty() ? "" : ", ") + left + " left" : "");
+                    JCheckBox cb = new JCheckBox("<html>" + (o.owner == att ? "" : App.escapeHtml(o.owner.label) + ": ") + "<b>" + App.escapeHtml(o.name()) + "</b>"
+                            + (cost.isEmpty() ? "" : " <span style='color:#aaa5a0'>(" + App.escapeHtml(cost) + ")</span>") + "</html>", en.getValue());
+                    cb.setOpaque(false);
+                    cb.setForeground(App.TEXT_LIGHT);
+                    cb.setFont(new Font("SansSerif", Font.PLAIN, 12));
+                    cb.setAlignmentX(Component.LEFT_ALIGNMENT);
+                    cb.setToolTipText("<html><div style='width:300px'>" + App.escapeHtml(o.a.f.description) + "</div></html>");
+                    cb.addActionListener(ev -> wanted.put(o, cb.isSelected()));
+                    spellRow.add(cb);
+                }
+            }
         }
-        // a die from Bardic Inspiration can turn a miss into a hit
-        CombatSpells.Effect insp = null;
-        for (CombatSpells.Effect e : att.effects) if (e.feature && e.inspDie > 0) { insp = e; break; }
-        if (insp != null && !hit && !applied[0] && natural[0] != 1 && !sanctFail[0]) {
-            final CombatSpells.Effect fx = insp;
-            JButton ib = economyButton("🎵 Add " + fx.spell + " (+" + Math.max(1, fx.inspCount) + "d" + fx.inspDie + ")", FREE_COLOR,
-                    "The attack missed: roll the die and add it to the attack roll (the die is used up)");
-            ib.setAlignmentX(Component.LEFT_ALIGNMENT);
-            ib.addActionListener(ev -> {
-                int roll = 0;
-                for (int i = 0; i < Math.max(1, fx.inspCount); i++) roll += rng.nextInt(fx.inspDie) + 1;
-                inspBonus[0] += roll;
-                inspUsed[0] = fx;
-                removeEffect(att, fx);
-                setStatus(att.label + " adds " + fx.spell + ": +" + roll + " to the attack roll.");
-                render[0].run();
-            });
-            spellRow.add(ib);
+        // a held die (Bardic Inspiration) can turn a miss into a hit
+        if (!hit && !applied[0] && natural[0] != 1 && !sanctFail[0] && !isObj) {
+            for (FeatureRuntime.Held h : FeatureRuntime.held(att, "attack", atk.ability, "")) {
+                JButton ib = economyButton("🎵 Add " + h.label + " (+" + h.count + "d" + h.sides + ")", FREE_COLOR,
+                        "The attack missed: roll the die and add it to the attack roll (the die is used up)");
+                ib.setAlignmentX(Component.LEFT_ALIGNMENT);
+                ib.addActionListener(ev -> {
+                    inspUsed[0] = h.m.fx;
+                    int roll = FeatureRuntime.useHeld(att, h);
+                    inspBonus[0] += roll;
+                    setStatus(att.label + " adds " + h.label + ": +" + roll + " to the attack roll.");
+                    render[0].run();
+                });
+                spellRow.add(ib);
+            }
         }
         spellRow.setVisible(spellRow.getComponentCount() > 0);
         spellRow.revalidate();
@@ -2927,6 +3162,7 @@ static final Color FREE_COLOR = new Color(0x7C, 0xD3, 0x8A);
 static final class SlotPick {
     final int level;
     final boolean pact, free, atWill;
+    String key = ""; // a free cast a class feature granted in this encounter (Tok.freeCasts key), "" = the spell's own
 
     SlotPick(int level, boolean pact, boolean free) {
         this(level, pact, free, false);
@@ -2941,6 +3177,7 @@ static final class SlotPick {
 
     String text(Tok t, CombatSpells.Known k) {
         if (atWill) return "At will";
+        if (free && !key.isEmpty()) return "No slot (class feature, " + t.freeCasts.getOrDefault(key, 0) + " left)";
         if (free) return "No slot (" + (k.freeKey.equals(k.name) ? "once per Long Rest" : k.freeKey) + ", " + t.freeCasts.getOrDefault(k.freeKey, 0) + " left)";
         if (pact) return "Pact slot · level " + level + " (" + t.slots[9] + " left)";
         return "Level " + level + " slot (" + t.slots[level - 1] + " left)";
@@ -3062,6 +3299,11 @@ private List<SlotPick> slotOptions(Tok t, CombatSpells.Known k) {
         return out;
     }
     if (!k.freeKey.isEmpty() && t.freeCasts.getOrDefault(k.freeKey, 0) > 0) out.add(new SlotPick(Math.max(1, k.spell.level), false, true));
+    if (t.freeCasts.getOrDefault(FEATURE_CAST + k.name, 0) > 0) { // a class feature let it cast this without a slot
+        SlotPick p = new SlotPick(Math.max(1, k.spell.level), false, true);
+        p.key = FEATURE_CAST + k.name;
+        out.add(p);
+    }
     if (!k.slots || (inCombat && turnKey().equals(t.slotTurn))) return out;
     int pact = PC.equals(t.kind) ? CombatSpells.pactLevel(t.source) : 0;
     for (int lv = Math.max(1, k.spell.level); lv <= 9; lv++) if (t.slots[lv - 1] > 0) out.add(new SlotPick(lv, false, false));
@@ -3086,7 +3328,7 @@ private String castBlocker(Tok t, CombatSpells.Known k, CombatSpells.Def def) {
     String inc = CombatConditions.incapacitatedBy(t.conditions);
     if (!inc.isEmpty()) return t.label + " is " + inc + ": no spellcasting.";
     for (CombatSpells.Effect e : t.effects) if (e.feature && e.noSpells) return e.spell + ": " + t.label + " can't cast spells.";
-    if (formOf(t) != null) return "In Wild Shape (" + CustomAssets.str(formOf(t), "name") + "): " + t.label + " can't cast spells.";
+    if (FeatureRuntime.noSpells(t)) return FeatureRuntime.preventedBy(t, FeatureSchema.V_NO_SPELLS) + ": " + t.label + " can't cast spells.";
     String time = k.spell.castingTime;
     boolean myTurn = inCombat && t == active;
     if ("Action".equals(time)) {
@@ -3170,7 +3412,7 @@ private Runnable spendSpell(Tok t, CombatSpells.Known k, SlotPick pick) {
     String prevSlotTurn = t.slotTurn;
     if (pick.atWill) {
         // cantrips / at-will spells cost nothing but the action
-    } else if (pick.free) t.freeCasts.merge(k.freeKey, -1, Integer::sum);
+    } else if (pick.free) t.freeCasts.merge(pick.key.isEmpty() ? k.freeKey : pick.key, -1, Integer::sum);
     else {
         if (pick.pact) t.slots[9] = Math.max(0, t.slots[9] - 1);
         else t.slots[pick.level - 1] = Math.max(0, t.slots[pick.level - 1] - 1);
@@ -3181,6 +3423,16 @@ private Runnable spendSpell(Tok t, CombatSpells.Known k, SlotPick pick) {
     CombatSpells.Effect sanct = CombatSpells.find(t.effects, "Sanctuary");
     if (sanct != null) removeEffect(t, sanct);
     final boolean ua = usedAction, ub = usedBonus, ur = usedReaction;
+    // class features: casting counts as an event (Rage-style effects, Cast a Spell triggers: Battle Magic, War Magic...)
+    FeatureRuntime.count(t, "Cast a Spell");
+    if (ua) t.turnActions.add("Magic");
+    FeatureRuntime.Event castEv = new FeatureRuntime.Event(FeatureSchema.A_CAST).by(t).timing(FeatureRuntime.T_AFTER);
+    castEv.spell = true;
+    castEv.spellName = k.name;
+    castEv.spellSource = k.source == null ? "" : k.source;
+    castEv.spellLevel = pick.atWill ? k.spell.level : pick.level;
+    castEv.cantrip = k.spell.level == 0;
+    queueOffers(FeatureRuntime.fire(castEv));
     persistSoon();
     return () -> {
         if (ua) {
@@ -3191,7 +3443,7 @@ private Runnable spendSpell(Tok t, CombatSpells.Known k, SlotPick pick) {
         if (ur) t.reactionsUsed = Math.max(0, t.reactionsUsed - 1);
         if (pick.atWill) {
             // nothing to give back
-        } else if (pick.free) t.freeCasts.merge(k.freeKey, 1, Integer::sum);
+        } else if (pick.free) t.freeCasts.merge(pick.key.isEmpty() ? k.freeKey : pick.key, 1, Integer::sum);
         else if (pick.pact) t.slots[9]++;
         else t.slots[pick.level - 1]++;
         t.slotTurn = prevSlotTurn;
@@ -3218,7 +3470,8 @@ private SpellCast newCast(Tok t, CombatSpells.Known k, CombatSpells.Def def, Slo
     c.mod = CombatSpells.abilityMod(t.source, pc, k.ability);
     int pb = pc ? CombatSpells.profBonus(t.source) : CombatSpells.crProficiency(CustomAssets.str(t.source, "cr"));
     c.dc = k.dc >= 0 ? k.dc : 8 + pb + c.mod;
-    c.dc += featureDcBonus(t, k); // Innate Sorcery: +1 to Sorcerer spells
+    c.dc += featureDcBonus(t, k); // older saves: Innate Sorcery stored on the effect
+    c.dc += FeatureRuntime.dcBonus(t, k.source); // class features: +1 to the class's spells (Innate Sorcery)
     c.atkBonus = k.atk != Integer.MIN_VALUE ? k.atk : pb + c.mod;
     c.ownTurn = inCombat && t == active;
     c.leapsLeft = c.slot;
@@ -3251,7 +3504,7 @@ private void startConcentration(Tok t, String spell) {
 }
 
 // Ends `t`'s Concentration and every effect / zone that depends on it
-private void endConcentration(Tok t, String why) {
+public void endConcentration(Tok t, String why) {
     if (t.concentration.isEmpty()) return;
     String spell = t.concentration;
     t.concentration = "";
@@ -3264,19 +3517,27 @@ private void endConcentration(Tok t, String why) {
 }
 
 // Puts an effect on a token, adding its conditions (Heroism: immune to Frightened)
-private void addEffect(Tok t, CombatSpells.Effect e) {
+public void addEffect(Tok t, CombatSpells.Effect e) {
     List<String> want = new ArrayList<>(e.conds);
     e.conds.clear();
+    List<String> gained = new ArrayList<>();
     for (String c : want) {
         if ("Frightened".equals(c) && CombatSpells.has(t.effects, "Heroism")) continue;
+        if (FeatureRuntime.immune(t, c)) { // a class feature's Condition Immunity (Mindless Rage, Aura of Courage...)
+            note(t.label + " is immune to " + c + " (" + FeatureRuntime.immuneBy(t, c) + ").");
+            continue;
+        }
         if (!hasCond(t, c)) {
             t.conditions.add(c);
             e.conds.add(c); // only conditions this effect added are removed with it
+            gained.add(c);
         }
     }
     t.effects.add(e);
+    if (!gained.isEmpty()) FeatureRuntime.fireConditions(t, gained, true);
     applySpellStats(t);
     if ("Shillelagh".equals(e.spell)) rebuildAttacks(t);
+    else if (changesAttacks(e)) rebuildAttacks(t); // a class feature effect that changes weapons (damage type, reach, mastery)
     if (!e.form.isEmpty()) reshape(t); // Wild Shape: the form's stats
     if (!t.concentration.isEmpty() && CombatConditions.incapacitated(t.conditions)) endConcentration(t, "Incapacitated");
     endIfIncapacitated(t);
@@ -3293,8 +3554,9 @@ private void endIfIncapacitated(Tok t) {
     }
 }
 
-private void removeEffect(Tok t, CombatSpells.Effect e) {
+public void removeEffect(Tok t, CombatSpells.Effect e) {
     if (!t.effects.remove(e)) return;
+    List<String> lostConds = new ArrayList<>();
     // Heroism: the target loses any Temporary Hit Points left from the spell when it ends
     if ("Heroism".equals(e.spell) && t.tempHp <= e.value) t.tempHp = 0;
     for (String c : e.conds) {
@@ -3302,8 +3564,10 @@ private void removeEffect(Tok t, CombatSpells.Effect e) {
         for (CombatSpells.Effect o : t.effects) if (o.conds.contains(c)) other = true;
         if (!other) t.conditions.removeIf(x -> x.equalsIgnoreCase(c));
     }
+    for (String c : e.conds) if (!hasCond(t, c)) lostConds.add(c);
+    if (!lostConds.isEmpty()) FeatureRuntime.fireConditions(t, lostConds, false);
     applySpellStats(t);
-    if ("Shillelagh".equals(e.spell)) rebuildAttacks(t);
+    if ("Shillelagh".equals(e.spell) || changesAttacks(e)) rebuildAttacks(t);
     if (!e.form.isEmpty()) reshape(t); // leaving Wild Shape: back to the character's own stats
     // the last effect of a concentration spell gone: its caster stops concentrating
     if (e.conc) {
@@ -3339,6 +3603,13 @@ private void applySpellStats(Tok t) {
         ac += e.ac;
         speed += e.speed;
     }
+    // class features and their lasting effects (FeatureRuntime): a lowest AC (Circle Forms), AC bonuses, Speed, Speed 0
+    if (FeatureRuntime.host != null) {
+        ac = Math.max(ac, FeatureRuntime.minAc(t));
+        ac += FeatureRuntime.acBonus(t);
+        speed += FeatureRuntime.speedBonus(t);
+        if (FeatureRuntime.speedZero(t)) speed = 0;
+    }
     t.ac = ac;
     t.speed = Math.max(0, speed);
 }
@@ -3371,6 +3642,7 @@ private void rebuildAttacks(Tok t) {
     if (t.source == null) return;
     if (PC.equals(t.kind)) t.attacks = WeaponRules.characterAttacks(combatRec(t));
     adjustSpellAttacks(t);
+    if (PC.equals(t.kind)) t.attacks = FeatureRuntime.adjustAttacks(t, t.attacks);
 }
 
 // Shillelagh: Club / Quarterstaff attacks use the spellcasting ability, a d8 (d10 / d12 / 2d6 at levels 5 / 11 / 17)
@@ -3570,13 +3842,14 @@ private void queueGreaseSave(Tok t, CombatSpells.Zone z, String why) {
 // ---------------- prompts & notes ----------------
 private final List<String> notes = new ArrayList<>();
 
-private void note(String s) {
+public void note(String s) {
     notes.add(s);
 }
 
 // Shows every queued prompt (stacked so the first one queued is on top; closing it reveals the next), then any
 // notes in the status bar. Prompts check the current state when they run, so a stale one closes itself.
 private void flushPrompts() {
+    queueOffers(FeatureRuntime.takePending()); // offers a feature's signal started (Cunning Strike after Sneak Attack)
     if (!notes.isEmpty()) {
         String cur = statusLabel.getText() == null ? "" : statusLabel.getText().trim();
         setStatus((cur.isEmpty() ? "" : cur + "  ") + String.join("  ", notes));
@@ -3599,14 +3872,69 @@ private int dealDamage(Tok target, int amount, Tok source, boolean meleeHit) {
         target.hp = Math.max(0, target.hp - amount);
         return amount;
     }
+    // class features about to see the damage (FeatureRuntime "HP Change · Start of"): free ones cut it now; ones with a
+    // cost (Protective Field, Parry...) are offered after it lands and give the difference back
+    FeatureRuntime.Event pre = new FeatureRuntime.Event(FeatureSchema.A_HP_CHANGE).by(target).at(source).timing(FeatureRuntime.T_START);
+    pre.kind = "damage";
+    pre.amount = -amount;
+    pre.hpBefore = target.hp;
+    pre.damageTypes.addAll(pendingDamageTypes);
+    pre.melee = meleeHit;
+    List<FeatureRuntime.Offer> preAsk = FeatureRuntime.fire(pre);
+    if (pre.negate) amount = 0;
+    if (pre.halve) amount /= 2;
+    amount = Math.max(0, amount - pre.reduce);
+    if (amount <= 0) return 0;
     boolean hadTemp = target.tempHp > 0;
     int absorbed = Math.min(target.tempHp, amount);
     target.tempHp -= absorbed;
     int lost = amount - absorbed;
     int hpBefore = target.hp;
     target.hp = Math.max(0, target.hp - lost);
+    if (hpBefore > 0 && target.hp <= 0) {
+        // about to drop to 0: features that keep it up (Relentless Rage, Undying Sentinel) are used at once
+        FeatureRuntime.Event zero = new FeatureRuntime.Event(FeatureSchema.A_HP_VALUE).by(target).at(source).timing(FeatureRuntime.T_START);
+        zero.hpBefore = hpBefore;
+        zero.hpAfter = 0;
+        zero.amount = -lost;
+        for (FeatureRuntime.Offer o : FeatureRuntime.offersFor(zero)) {
+            if (zero.stayAt >= 0) break;
+            FeatureRuntime.apply(o);
+        }
+        if (zero.stayAt > 0) target.hp = Math.min(target.maxHp, zero.stayAt);
+    }
+    if (lost > 0 || absorbed > 0) FeatureRuntime.count(target, FeatureSchema.V_TOOK_DAMAGE);
     if (lost > 0) damageAtZero(target, hpBefore, lost);
     if (lost > 0 && target.hp <= 0) clearReady(target);
+    // after it landed: triggers ("HP Change · After": Retaliation...) and a creature dropping (Dark One's Blessing)
+    FeatureRuntime.Event post = new FeatureRuntime.Event(FeatureSchema.A_HP_CHANGE).by(target).at(source).timing(FeatureRuntime.T_AFTER);
+    post.kind = "damage";
+    post.amount = -amount;
+    post.hpBefore = hpBefore;
+    post.hpAfter = target.hp;
+    post.damageTypes.addAll(pendingDamageTypes);
+    post.melee = meleeHit;
+    queueOffers(FeatureRuntime.fire(post));
+    if (hpBefore > 0 && target.hp <= 0) {
+        FeatureRuntime.Event dies = new FeatureRuntime.Event(FeatureSchema.A_DIES).by(target).at(source);
+        queueOffers(FeatureRuntime.fire(dies));
+    }
+    final int dealt = amount;
+    if (!preAsk.isEmpty()) prompts.add(() -> presentOffers(preAsk, () -> {
+        // a damage cut chosen after the fact: the Hit Points come back
+        int back = 0;
+        for (FeatureRuntime.Offer o : preAsk) {
+            if (!o.applied) continue;
+            int keep = o.ev.negate ? 0 : o.ev.halve ? dealt / 2 : dealt;
+            back += Math.max(0, dealt - Math.max(0, keep - o.ev.reduce));
+        }
+        if (back > 0) {
+            int got = healTok(target, Math.min(back, dealt));
+            note(target.label + " regains " + got + " HP the feature prevented.");
+        }
+        flushPrompts();
+    }));
+    FeatureRuntime.checkEnds(null);
 
     CombatSpells.Effect aoa = CombatSpells.find(target.effects, "Armor of Agathys");
     if (aoa != null && hadTemp && meleeHit && source != null && source != target && !OBJ.equals(source.kind) && !source.down()) {
@@ -3644,7 +3972,7 @@ private int dealDamage(Tok target, int amount, Tok source, boolean meleeHit) {
     if (laugh != null && !target.down()) prompts.add(() -> repeatSave(target, laugh, true));
     if (!target.concentration.isEmpty()) {
         if (target.down()) endConcentration(target, "dropped to 0 HP");
-        else prompts.add(() -> concentrationSave(target, amount));
+        else prompts.add(() -> concentrationSave(target, dealt));
     }
     if (source != null && source != target && !OBJ.equals(source.kind) && !target.down() && distanceFt(target, source) <= 60
             && canSee(target, source) && canCastReaction(target, "Hellish Rebuke")) {
@@ -3664,6 +3992,10 @@ private int healTok(Tok t, int amount) {
             note(t.label + " can't regain Hit Points (" + e.spell + ").");
             return 0;
         }
+    }
+    if (FeatureRuntime.noHeal(t)) {
+        note(t.label + " can't regain Hit Points (" + FeatureRuntime.preventedBy(t, FeatureSchema.V_NO_HEAL) + ").");
+        return 0;
     }
     int before = t.hp;
     t.hp = Math.min(t.maxHp, t.hp + Math.max(0, amount));
@@ -3686,15 +4018,29 @@ static final class SaveRoll {
     int[] dieRolls = new int[0];
     boolean adv, dis, autoFail, autoSucceed, success, include = true, noSave;
     List<String> why = new ArrayList<>();
+    // FeatureRuntime: who forced it, the kind of save ("save", "conc", "death"), the lowest d20 / total features allow,
+    // and a creature a caster let off entirely (Careful / Sculpt Spells: no damage on its success)
+    Tok source;
+    String kind = "save";
+    int minNat, scoreMin;
+    boolean spared;
+    Set<String> usedOffers = new HashSet<>();
 }
 
 // Rolls a saving throw with everything Combat knows: proficiency, Bless / Bane / Mind Sliver, Dodge (DEX Advantage),
 // Restrained (DEX Disadvantage), Paralyzed / Stunned / Unconscious / Petrified (STR and DEX fail), half cover (+2 DEX)
 private SaveRoll rollSave(Tok who, String ability, int dc, int cover, boolean adv, boolean dis) {
+    return rollSave(who, ability, dc, cover, adv, dis, null, "save");
+}
+
+// `source`: the creature forcing it (features that change saves against it); `kind`: "save", "conc" or "death"
+private SaveRoll rollSave(Tok who, String ability, int dc, int cover, boolean adv, boolean dis, Tok source, String kind) {
     SaveRoll r = new SaveRoll();
     r.who = who;
     r.ability = ability;
     r.dc = dc;
+    r.source = source;
+    r.kind = kind == null ? "save" : kind;
     if (ability == null || ability.isEmpty()) { // automatic damage: no save
         r.noSave = true;
         r.success = false;
@@ -3719,12 +4065,18 @@ private SaveRoll rollSave(Tok who, String ability, int dc, int cover, boolean ad
             r.why.add(e.spell + ": Advantage");
         }
     }
-    if (PC.equals(who.kind) && who.source != null && !CombatConditions.incapacitated(who.conditions)) {
-        String from = ClassFeatures.advantageSaves(who.source).get(ability);
-        if (from != null) {
-            r.adv = true;
-            r.why.add(from + ": Advantage");
-        }
+    // class features and their lasting effects (FeatureRuntime): Advantage, bonuses, dice, a lowest d20 or total
+    FeatureRuntime.RollMods fm = FeatureRuntime.saveMods(who, ability, source, r.kind);
+    if (fm.adv) r.adv = true;
+    if (fm.dis) r.dis = true;
+    if (fm.noAdv) r.adv = false;
+    r.bonus += fm.flat;
+    r.minNat = fm.min;
+    r.scoreMin = fm.scoreMin;
+    r.why.addAll(fm.why);
+    for (Object[] d : fm.dice) {
+        for (int i = 0; i < (Integer) d[0]; i++) r.dieMods.add(new Object[]{d[1], d[3]});
+        r.bonus += (Integer) d[2];
     }
     if ("DEX".equals(ability) && hasCond(who, "Restrained")) { r.dis = true; r.why.add("Restrained: Disadvantage"); }
     if ("DEX".equals(ability) && cover > 0) { r.cover = 2; r.why.add("half cover: +2"); }
@@ -3746,6 +4098,7 @@ private void rerollSave(SaveRoll r) {
     int a = rollD20(), b = rollD20();
     r.dice = two ? new int[]{a, b} : new int[]{a};
     r.natural = !two ? a : r.adv ? Math.max(a, b) : Math.min(a, b);
+    if (r.minNat > 0) r.natural = Math.max(r.natural, r.minNat);
     r.dieRolls = new int[r.dieMods.size()];
     int mods = 0;
     for (int i = 0; i < r.dieMods.size(); i++) {
@@ -3754,7 +4107,50 @@ private void rerollSave(SaveRoll r) {
         mods += die > 0 ? r.dieRolls[i] : -r.dieRolls[i];
     }
     r.total = r.natural + r.bonus + r.cover + mods;
+    if (r.scoreMin > 0) r.total = Math.max(r.total, r.scoreMin);
     r.success = !r.autoFail && (r.autoSucceed || r.total >= r.dc);
+}
+
+// Features that react to this save once it's rolled (rerolls, bonuses, a new d20): optional offers not used on it yet
+private List<FeatureRuntime.Offer> saveOffers(SaveRoll r) {
+    List<FeatureRuntime.Offer> out = new ArrayList<>();
+    if (r.noSave || !inCombat) return out;
+    for (FeatureRuntime.Offer o : FeatureRuntime.offersFor(saveEvent(r))) if (!o.auto && !r.usedOffers.contains(o.a.key())) out.add(o);
+    return out;
+}
+
+private FeatureRuntime.Event saveEvent(SaveRoll r) {
+    FeatureRuntime.Event ev = new FeatureRuntime.Event(FeatureSchema.A_SAVE).by(r.who).at(r.source).timing(FeatureRuntime.T_AFTER);
+    ev.kind = r.kind;
+    ev.ability = r.ability == null ? "" : r.ability;
+    ev.natural = r.natural;
+    ev.total = r.total;
+    ev.dc = r.dc;
+    ev.success = r.success;
+    ev.hasOutcome = true;
+    ev.adv = r.adv;
+    ev.dis = r.dis;
+    return ev;
+}
+
+// Uses a feature on a rolled save and folds what it did into the roll
+private void applySaveOffer(SaveRoll r, FeatureRuntime.Offer o) {
+    r.usedOffers.add(o.a.key());
+    FeatureRuntime.apply(o);
+    FeatureRuntime.Event ev = o.ev;
+    if (ev.reroll) {
+        if (ev.rerollAdv) r.adv = true;
+        rerollSave(r);
+        r.total += ev.rerollBonus;
+    }
+    if (ev.setNatural > 0) {
+        r.total += ev.setNatural - r.natural;
+        r.natural = ev.setNatural;
+    }
+    r.total += ev.bonus;
+    r.success = !r.autoFail && (r.autoSucceed || r.total >= r.dc);
+    r.why.add(o.name());
+    flushPrompts();
 }
 
 private int saveBonusOf(Tok t, String ability) {
@@ -3881,44 +4277,56 @@ private JPanel saveRow(SaveRoll r, boolean includeBox, Runnable onChange) {
     if (!r.noSave) {
         JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 6));
         btns.setOpaque(false);
-        // Bardic Inspiration (a class feature die on the saver): add it to a failed save
-        CombatSpells.Effect insp = inspirationOn(r.who);
-        JButton ib = insp == null ? null : Tokens.smallButton("🎵 +" + Math.max(1, insp.inspCount) + "d" + insp.inspDie,
-                insp.spell + ": add the die to this failed save (it's used up)");
-        Runnable vis = () -> {
-            if (ib != null) ib.setVisible(!r.success && r.include && r.who.effects.contains(insp));
+        // a failed save: held dice (Bardic Inspiration) and features that react to it (Indomitable, Flash of Genius...)
+        JPanel featRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
+        featRow.setOpaque(false);
+        Runnable[] vis = new Runnable[1];
+        vis[0] = () -> {
+            featRow.removeAll();
+            if (!r.success && r.include && !r.autoFail) {
+                for (FeatureRuntime.Held h : FeatureRuntime.held(r.who, r.kind, r.ability, "")) {
+                    JButton hb = Tokens.smallButton("🎵 +" + h.count + "d" + h.sides, h.label + ": add the die to this failed save (it's used up)");
+                    hb.addActionListener(e -> {
+                        int roll = FeatureRuntime.useHeld(r.who, h);
+                        r.total += roll;
+                        r.why.add(h.label + " +" + roll);
+                        r.success = !r.autoFail && (r.autoSucceed || r.total >= r.dc);
+                        vis[0].run();
+                        paint.run();
+                        onChange.run();
+                    });
+                    featRow.add(hb);
+                }
+                for (FeatureRuntime.Offer o : saveOffers(r)) {
+                    JButton ob = Tokens.smallButton("⚡ " + o.name(), o.owner.label + ": " + o.text());
+                    ob.addActionListener(e -> {
+                        applySaveOffer(r, o);
+                        vis[0].run();
+                        paint.run();
+                        onChange.run();
+                    });
+                    featRow.add(ob);
+                }
+            }
+            featRow.setVisible(featRow.getComponentCount() > 0);
+            featRow.revalidate();
         };
-        if (ib != null) {
-            ib.addActionListener(e -> {
-                int roll = 0;
-                for (int i = 0; i < Math.max(1, insp.inspCount); i++) roll += rng.nextInt(insp.inspDie) + 1;
-                r.total += roll;
-                r.why.add(insp.spell + " +" + roll);
-                r.success = !r.autoFail && (r.autoSucceed || r.total >= r.dc);
-                removeEffect(r.who, insp);
-                vis.run();
-                paint.run();
-                onChange.run();
-            });
-        }
+        vis[0].run();
         JButton rr = Tokens.smallButton("🎲", "Reroll this save");
         rr.addActionListener(e -> {
             rerollSave(r);
-            vis.run();
+            vis[0].run();
             paint.run();
             onChange.run();
         });
         JButton flip = Tokens.smallButton("Flip", "Swap success / failure (e.g. the player rolled at the table, or a feature changed it)");
         flip.addActionListener(e -> {
             r.success = !r.success;
-            vis.run();
+            vis[0].run();
             paint.run();
             onChange.run();
         });
-        if (ib != null) {
-            vis.run();
-            btns.add(ib);
-        }
+        btns.add(featRow);
         btns.add(rr);
         btns.add(flip);
         row.add(btns, BorderLayout.EAST);
@@ -3973,7 +4381,7 @@ private void concentrationSave(Tok t, int damage) {
     int dc = Math.min(30, Math.max(10, damage / 2));
     boolean adv = PC.equals(t.kind) && t.source != null && WeaponRules.featCount(t.source, "War Caster") > 0;
     boolean dis = CombatSpells.has(t.effects, "Buzzing Bee") || CombatSpells.has(t.effects, "Insidious Rhythm");
-    SaveRoll r = rollSave(t, "CON", dc, 0, adv, dis);
+    SaveRoll r = rollSave(t, "CON", dc, 0, adv, dis, null, "conc");
     if (adv) r.why.add("War Caster: Advantage");
     if (dis) r.why.add((CombatSpells.has(t.effects, "Buzzing Bee") ? "Buzzing Bee" : "Insidious Rhythm") + ": Disadvantage");
     String spell = t.concentration;
@@ -4897,6 +5305,10 @@ private WeaponRules.Attack spellAttackFor(SpellCast c) {
     return a;
 }
 
+private static boolean d0melee(SpellCast c) {
+    return c.def != null && c.def.meleeAttack;
+}
+
 private void spellAttack(SpellCast c, Tok target) {
     if (target == null) return;
     WeaponRules.Attack a = spellAttackFor(c);
@@ -4904,12 +5316,15 @@ private void spellAttack(SpellCast c, Tok target) {
     tc.ok = true;
     tc.cast = c;
     for (CombatSpells.Effect e : c.caster.effects) {
-        if (e.feature && e.advSpellAtk && featureCovers(e, c.known)) { // Innate Sorcery
+        if (e.feature && e.advSpellAtk && featureCovers(e, c.known)) { // older saves: Innate Sorcery stored on the effect
             tc.advantage = true;
             tc.notes.add(e.spell + ": Advantage on this spell attack roll.");
             break;
         }
     }
+    FeatureRuntime.RollMods sm = FeatureRuntime.spellAttackMods(c.caster, target, a, c.source, !d0melee(c));
+    if (sm.adv) { tc.advantage = true; tc.notes.add(String.join(", ", sm.why) + "."); }
+    if (sm.dis) tc.disadvantage = true;
     if (c.leapFrom != null) tc.notes.add(0, "Leaping from " + c.leapFrom.label + " (" + distanceFt(c.leapFrom, target) + " ft.).");
     showAttackRoll(board, c.caster, target, a, tc, false);
 }
@@ -5002,6 +5417,15 @@ private SaveSpec saveSpecOf(SpellCast c) {
     s.bonus = smiteNoDamage ? 0 : d.bonusAt(c.scale) + (d.addMod ? c.mod : 0);
     s.type = d.type.isEmpty() ? c.choice : d.type;
     s.note = d.how;
+    // class features: + damage on this spell (Potent Spellcasting, Empowered Evocation, Elemental Affinity...)
+    if (s.count > 0 || s.bonus > 0) {
+        List<String> bw = new ArrayList<>();
+        int fb = FeatureRuntime.damageBonus(c.caster, null, null, true, c.spell.level == 0, d.name, c.source, s.type, bw);
+        if (fb != 0) {
+            s.bonus += fb;
+            s.note = (s.note.isEmpty() ? "" : s.note + " ") + "(" + String.join(", ", bw) + ")";
+        }
+    }
     return s;
 }
 
@@ -5053,9 +5477,21 @@ private CombatSpells.Effect templateEffect(SpellCast c, Tok target) {
 
 // Saving throws for every target, one shared damage roll, then damage (half on a success where the spell says so)
 // and the spell's effect on each failure
+// Creatures a caster can spare from its own spell (Careful Spell, Sculpt Spells: their number may grow with the slot)
+private int spareCount(SpellCast c) {
+    int saved = ClassFeatures.ctxSlot;
+    ClassFeatures.ctxSlot = c.slot;
+    try {
+        return FeatureRuntime.autoSaves(c.caster, c.def.name);
+    } finally {
+        ClassFeatures.ctxSlot = saved;
+    }
+}
+
 private void resolveSave(SpellCast c, List<Tok> targets, double ox, double oy, SaveSpec spec) {
     SaveSpec s = spec != null ? spec : saveSpecOf(c);
     List<SaveRoll> rows = new ArrayList<>();
+    int[] spared = {0};
     for (Tok o : targets) {
         if (o.down() && s.count == 0) continue;
         int cover = c.def.ignoreCover ? 0 : Lighting.sight(model, ox, oy, o.x + o.size / 2.0, o.y + o.size / 2.0)[1];
@@ -5063,9 +5499,18 @@ private void resolveSave(SpellCast c, List<Tok> targets, double ox, double oy, S
         List<String> why = new ArrayList<>();
         if ("Charm Person".equals(c.def.name) && o.team != c.caster.team) { adv = true; why.add("you're fighting it: Advantage"); }
         if ("Ensnaring Strike".equals(c.def.name) && o.size >= 2) { adv = true; why.add("Large or larger: Advantage"); }
-        SaveRoll r = rollSave(o, s.ability, c.dc, cover, adv, false);
+        SaveRoll r = rollSave(o, s.ability, c.dc, cover, adv, false, c.caster, "save");
         r.why.addAll(0, why);
+        // class features: allies the caster spares (Careful Spell, Sculpt Spells) succeed and take no damage
+        if (!s.ability.isEmpty() && o != c.caster && c.caster.team >= 0 && o.team == c.caster.team && spared[0] < spareCount(c)) {
+            spared[0]++;
+            r.autoSucceed = true;
+            r.success = true;
+            r.spared = true;
+            r.why.add("spared by its caster");
+        }
         if (!s.ability.isEmpty() && (c.caster.team < 0 || o.team != c.caster.team)) c.caster.sustained = true; // forcing an enemy's save extends Rage
+        if (!s.ability.isEmpty() && (c.caster.team < 0 || o.team != c.caster.team)) FeatureRuntime.count(c.caster, FeatureSchema.V_FORCED_SAVE);
         if ("Sleep".equals(c.def.name) && CombatSpells.sleepless(o.source, PC.equals(o.kind))) {
             r.autoSucceed = true;
             r.success = true;
@@ -5167,7 +5612,8 @@ private void resolveSave(SpellCast c, List<Tok> targets, double ox, double oy, S
             boolean failed = !r.success;
             String part = o.label + (r.noSave ? " is hit" : failed ? " fails" : " saves");
             if ((s.count > 0 || s.bonus > 0) && total[0] > 0) {
-                int dmg = failed ? total[0] : s.half ? total[0] / 2 : 0;
+                // half / none on a success, then class features (Evasion); a spared creature takes none
+                int dmg = r.spared ? 0 : r.noSave ? total[0] : FeatureRuntime.saveDamage(o, s.ability, total[0], !failed, s.half, c.caster);
                 int taken = DamageRules.apply(dmg, s.type, o.damageMods());
                 if (taken > 0) dealDamage(o, taken, c.caster, false);
                 part += " (" + taken + (s.type.isEmpty() ? "" : " " + s.type.toLowerCase()) + (o.down() ? ", down" : "") + ")";
@@ -5316,12 +5762,24 @@ private void resolveHeal(SpellCast c, List<Tok> targets) {
     if (targets.isEmpty()) return;
     Tok o = targets.get(0);
     int count = c.def.diceAt(c.scale);
-    int bonus = c.def.bonusAt(c.scale) + (c.def.addMod ? c.mod : 0);
+    // class features on healing spells (FeatureRuntime "Healing Roll"): + slot level (Disciple of Life), dice at maximum (Supreme Healing)
+    FeatureRuntime.Event hev = new FeatureRuntime.Event(FeatureSchema.A_HP_CHANGE).by(c.caster).at(o);
+    hev.kind = "heal";
+    hev.spell = true;
+    hev.spellName = c.def.name;
+    hev.spellSource = c.source == null ? "" : c.source;
+    hev.spellLevel = c.pick != null && (c.pick.free || c.pick.atWill) ? 0 : c.slot;
+    int savedSlot = ClassFeatures.ctxSlot;
+    ClassFeatures.ctxSlot = hev.spellLevel;
+    FeatureRuntime.RollMods hm = c.spell.level == 0 || hev.spellLevel == 0 ? new FeatureRuntime.RollMods() : FeatureRuntime.rollMods(c.caster, o, hev);
+    ClassFeatures.ctxSlot = savedSlot;
+    int bonus = c.def.bonusAt(c.scale) + (c.def.addMod ? c.mod : 0) + hm.flat;
     int[][] dice = {new int[0]};
     int[] total = {0};
     boolean[] own = {false}, finished = {false};
     Runnable roll = () -> {
         dice[0] = WeaponRules.rollDice(rng, count, c.def.sides, false);
+        if (hm.maxDice) Arrays.fill(dice[0], c.def.sides);
         int s = bonus;
         for (int v : dice[0]) s += v;
         total[0] = Math.max(0, s);
@@ -6711,7 +7169,14 @@ private void startOfTurnDying(Tok t) {
 // Death saving throw: a plain d20 (reroll or type your own roll), applied when the overlay closes
 private void showDeathSave(Tok t) {
     if (!t.dying()) return;
-    int[] d = {rollD20()};
+    // class features: Advantage on death saves (Survivor), bonuses
+    FeatureRuntime.RollMods dm = FeatureRuntime.saveMods(t, "", null, "death");
+    java.util.function.IntSupplier deathRoll = () -> {
+        int a = rollD20(), b = rollD20();
+        int r = dm.adv && !dm.dis ? Math.max(a, b) : dm.dis && !dm.adv ? Math.min(a, b) : a;
+        return Math.max(r, dm.min);
+    };
+    int[] d = {deathRoll.getAsInt()};
     boolean[] own = {false}, done = {false};
     JPanel body = new JPanel();
     body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
@@ -6742,7 +7207,7 @@ private void showDeathSave(Tok t) {
     rr.setAlignmentX(Component.LEFT_ALIGNMENT);
     JButton reroll = Tokens.smallButton("Reroll", "Roll the d20 again");
     reroll.addActionListener(e -> {
-        d[0] = rollD20();
+        d[0] = deathRoll.getAsInt();
         own[0] = false;
         render.run();
     });
@@ -7157,12 +7622,20 @@ private void showCheck(String title, String intro, Tok who, String[] skills, Str
     if (hasCond(who, "Frightened")) { dis = true; why.add("Frightened: Disadvantage while the source of its fear is in sight"); }
     if (hasCond(who, "Exhaustion")) why.add("Exhaustion: subtract 2 × its Exhaustion level");
     for (CombatSpells.Effect e : who.effects) {
-        if (e.feature && e.advStr && "STR".equals(CombatActions.abilityOf(skill0))) { // Rage: Advantage on Strength checks
+        if (e.feature && e.advStr && "STR".equals(CombatActions.abilityOf(skill0))) { // older saves: Rage stored on the effect
             adv = true;
             why.add(e.spell + ": Advantage on Strength checks");
             break;
         }
     }
+    // class features (FeatureRuntime): Advantage, bonuses, a lowest d20 (Reliable Talent)
+    boolean prof0 = pc && who.source != null && CharacterStorage.recSkillProficiencies(who.source).contains(skill0);
+    FeatureRuntime.RollMods fm = FeatureRuntime.checkMods(who, CombatActions.abilityOf(skill0), skill0, prof0);
+    if (fm.adv) adv = true;
+    if (fm.dis) dis = true;
+    if (fm.noAdv) adv = false;
+    why.addAll(fm.why);
+    final int featFlat = fm.flat + fm.rollDice(rng), minNat = fm.min;
     int[] mode = {adv && !dis ? 1 : dis && !adv ? 2 : 0};
     int[] boost = {0}; // dice added after a failure (Bardic Inspiration, Tactical Mind)
     List<String> boostWhy = new ArrayList<>();
@@ -7185,7 +7658,8 @@ private void showCheck(String title, String intro, Tok who, String[] skills, Str
     JLabel res = new JLabel();
     res.setFont(new Font("SansSerif", Font.BOLD, 15));
     res.setAlignmentX(Component.LEFT_ALIGNMENT);
-    java.util.function.IntSupplier total = () -> (own[0] != Integer.MIN_VALUE ? own[0] : natural[0] + skillBonusOf(who, skill[0])) + boost[0];
+    final int scoreMin = fm.scoreMin;
+    java.util.function.IntSupplier total = () -> Math.max(scoreMin, (own[0] != Integer.MIN_VALUE ? own[0] : Math.max(natural[0], minNat) + skillBonusOf(who, skill[0]) + featFlat) + boost[0]);
     JPanel boostRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
     boostRow.setOpaque(false);
     boostRow.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -7203,36 +7677,53 @@ private void showCheck(String title, String intro, Tok who, String[] skills, Str
         // a failed check: dice from class features can still turn it around
         boostRow.removeAll();
         if (dc >= 0 && !ok) {
-            CombatSpells.Effect insp = inspirationOn(who);
-            if (insp != null) {
-                JButton ib = economyButton("🎵 Add " + insp.spell + " (+" + Math.max(1, insp.inspCount) + "d" + insp.inspDie + ")", FREE_COLOR,
+            for (FeatureRuntime.Held h : FeatureRuntime.held(who, "check", CombatActions.abilityOf(skill[0]), skill[0])) {
+                JButton ib = economyButton("🎵 Add " + h.label + " (+" + h.count + "d" + h.sides + ")", FREE_COLOR,
                         "Roll the die and add it to this failed check (it's used up)");
                 ib.addActionListener(e -> {
-                    int roll = 0;
-                    for (int i = 0; i < Math.max(1, insp.inspCount); i++) roll += rng.nextInt(insp.inspDie) + 1;
+                    int roll = FeatureRuntime.useHeld(who, h);
                     boost[0] += roll;
-                    boostWhy.add(roll + " (" + insp.spell + ")");
-                    removeEffect(who, insp);
+                    boostWhy.add(roll + " (" + h.label + ")");
                     renderRef[0].run();
                 });
                 boostRow.add(ib);
             }
-            List<ClassFeatures.Active> all = featuresOf(who);
-            for (ClassFeatures.Active a : all) {
-                if (!ClassFeatures.FAILED_CHECK.equals(a.f.activation) || a.f.inspiration == null) continue;
-                if (usedOnCheck.contains(a.key())) continue; // once per check
-                int left = featureUsesLeft(who, all, a);
-                if (left >= 0 && left < Math.max(1, a.f.cost)) continue;
-                JButton tb = economyButton(a.f.name + " (+" + a.f.inspiration.text(who.source, a.clsLevel) + ")", App.GOLD,
-                        a.f.name + ": roll and add to the failed check. If it still fails, the use isn't spent.");
+            // features that react to a failed check (Tactical Mind, Psi-Bolstered Knack...)
+            FeatureRuntime.Event cev = new FeatureRuntime.Event(FeatureSchema.A_SKILL).by(who).timing(FeatureRuntime.T_AFTER);
+            cev.kind = "check";
+            cev.skill = skill[0];
+            cev.ability = CombatActions.abilityOf(skill[0]);
+            cev.total = tot;
+            cev.dc = dc;
+            cev.natural = natural[0];
+            cev.hasOutcome = true;
+            cev.success = false;
+            cev.proficient = pc && who.source != null && CharacterStorage.recSkillProficiencies(who.source).contains(skill[0]);
+            List<FeatureRuntime.Offer> offers = new ArrayList<>(FeatureRuntime.offersFor(cev));
+            FeatureRuntime.Event aev = new FeatureRuntime.Event(FeatureSchema.A_CHECK).by(who).timing(FeatureRuntime.T_AFTER);
+            aev.kind = "check";
+            aev.skill = cev.skill;
+            aev.ability = cev.ability;
+            aev.total = tot;
+            aev.dc = dc;
+            aev.natural = natural[0];
+            aev.hasOutcome = true;
+            aev.proficient = cev.proficient;
+            offers.addAll(FeatureRuntime.offersFor(aev));
+            for (FeatureRuntime.Offer o : offers) {
+                if (usedOnCheck.contains(o.a.key())) continue; // once per check
+                usedOnCheck.add("seen:" + o.a.key());
+                JButton tb = economyButton(o.name(), App.GOLD, o.owner.label + ": " + o.text());
                 tb.addActionListener(e -> {
-                    int roll = a.f.inspiration.roll(rng, who.source, a.clsLevel);
-                    boost[0] += roll;
-                    boostWhy.add(roll + " (" + a.f.name + ")");
-                    usedOnCheck.add(a.key());
-                    boolean nowOk = total.getAsInt() >= dc;
-                    if (nowOk) spendFeatureUses(who, all, a, a.f.cost); // only spent if it turns the check into a success
-                    note(who.label + " uses " + a.f.name + ": +" + roll + (nowOk ? " (success; a use is spent)." : " (still fails; the use isn't spent)."));
+                    usedOnCheck.add(o.a.key());
+                    FeatureRuntime.apply(o);
+                    if (o.ev.reroll) {
+                        rollD20s(d20, natural, o.ev.rerollAdv ? 1 : mode[0]);
+                        boost[0] += o.ev.rerollBonus;
+                    }
+                    if (o.ev.setNatural > 0) natural[0] = o.ev.setNatural;
+                    boost[0] += o.ev.bonus;
+                    if (o.ev.bonus != 0) boostWhy.add(o.ev.bonus + " (" + o.name() + ")");
                     renderRef[0].run();
                 });
                 boostRow.add(tb);
@@ -8440,14 +8931,12 @@ private void showMapInfo() {
 }
 
 // ===============================================================
-// Class features (rules and parts in ClassFeatures; built-in 2024 levels 1-2 and homebrew alike)
-//   Uses are a combat-only copy of the sheet's (Tok.featureUses, by pool key), loaded when placed and at Start Combat.
-//   The Current Turn tab lists usable features as buttons coloured by what they cost. Using one: pick targets, pay
-//   (action / Bonus Action / Reaction and uses), then resolve its parts in order: turn-economy grants, resources,
-//   healing (allies), damage with a save (enemies), the lasting effect (a CombatSpells.Effect with `feature` set,
-//   e.choice = the class), Temporary Hit Points. Always-on parts (Unarmored Defense / Movement, Danger Sense, Cunning
-//   Action, Martial Arts) are read where they matter; Sneak Attack is offered in the attack roll; Bardic Inspiration
-//   and Tactical Mind on failed rolls.
+// Class features (FeatureRuntime runs them from their schema; nothing here knows a feature by name)
+//   Uses are a combat-only copy of the sheet's (Tok.featureUses, by pool key), loaded when placed and at Start Combat;
+//   pools that refill every turn / round live there too. The Current Turn tab lists the features used on purpose (an
+//   Active activation) as buttons coloured by what they cost. Triggered features are offered where their moment happens
+//   (attack rolls, saves, checks, damage, turn boundaries, Initiative): those that cost nothing apply on their own, the
+//   others are asked about. CombatPanel is the runtime's Host: the board, rolls and turn economy they act through.
 // ===============================================================
 private void loadFeatures(Tok t) {
     t.featuresLoaded = true;
@@ -8455,63 +8944,14 @@ private void loadFeatures(Tok t) {
 }
 
 private static List<ClassFeatures.Active> featuresOf(Tok t) {
-    if (!PC.equals(t.kind) || t.source == null) return Collections.emptyList();
-    return ClassFeatures.active(t.source);
+    return FeatureRuntime.features(t);
 }
 
-// Uses left in the pool `a` spends (-1 = it has no uses: unlimited)
-private int featureUsesLeft(Tok t, List<ClassFeatures.Active> all, ClassFeatures.Active a) {
-    ClassFeatures.Active o = ClassFeatures.poolOwner(all, a);
-    if (o == null) return a.f.shareWith.isEmpty() ? -1 : 0;
-    Integer v = t.featureUses.get(o.key());
-    if (v == null) { // a pool the token didn't have yet (e.g. the character leveled up mid-fight)
-        v = ClassFeatures.maxUses(o, t.source);
-        t.featureUses.put(o.key(), v);
-    }
-    return v;
-}
-
-private void spendFeatureUses(Tok t, List<ClassFeatures.Active> all, ClassFeatures.Active a, int n) {
-    ClassFeatures.Active o = ClassFeatures.poolOwner(all, a);
-    if (o == null || n <= 0) return;
-    t.featureUses.put(o.key(), Math.max(0, featureUsesLeft(t, all, a) - n));
-}
-
-private ClassFeatures.Active onHitFeature(Tok t) {
-    for (ClassFeatures.Active a : featuresOf(t)) if (ClassFeatures.ON_HIT.equals(a.f.activation) && a.f.hitDice != null) return a;
-    return null;
-}
-
-// Why a once-per-turn hit bonus (Sneak Attack) doesn't apply to this attack ("" = it does). `mode`: 1 Advantage, 2 Disadvantage.
-private String onHitBlocker(Tok att, Tok target, WeaponRules.Attack atk, TargetCheck tc, ClassFeatures.Active a, int mode) {
-    if (turnKey().equals(att.featureTurn.get(a.key()))) return "already used this turn";
-    List<ClassFeatures.Active> all = featuresOf(att);
-    int left = featureUsesLeft(att, all, a);
-    if (left == 0 || (left > 0 && left < a.f.cost)) return "no uses left";
-    if (a.f.hitFinesseOrRanged && !(atk.weapon != null && (atk.weapon.finesse() || !atk.weapon.melee || tc.ranged))) return "needs a Finesse or Ranged weapon";
-    if (a.f.hitMeleeOnly && tc.ranged) return "melee attacks only";
-    if (a.f.hitNeedsAdvantage && mode != 1) {
-        if (mode == 2) return "not with Disadvantage";
-        if (!allyNextTo(att, target)) return "needs Advantage or an ally within 5 ft. of " + target.label;
-    }
-    return "";
-}
-
-// An ally of `att` (not Incapacitated) within 5 ft. of `target`
-private boolean allyNextTo(Tok att, Tok target) {
-    for (Tok o : tokens) {
-        if (o == att || o == target || OBJ.equals(o.kind) || o.down() || att.team < 0 || o.team != att.team) continue;
-        if (CombatConditions.incapacitated(o.conditions)) continue;
-        if (distanceFt(o, target) <= 5) return true;
-    }
-    return false;
-}
-
-private static Color featureColor(String activation) {
-    switch (activation) {
-        case ClassFeatures.ACTION: case ClassFeatures.MAGIC: return ACTION_COLOR;
-        case ClassFeatures.BONUS: return BONUS_COLOR;
-        case ClassFeatures.REACTION: return REACTION_COLOR;
+private static Color featureColor(String economy) {
+    switch (economy == null ? "" : economy) {
+        case FeatureSchema.E_ACTION: return ACTION_COLOR;
+        case FeatureSchema.E_BONUS: return BONUS_COLOR;
+        case FeatureSchema.E_REACTION: return REACTION_COLOR;
         default: return App.GOLD; // no action
     }
 }
@@ -8521,96 +8961,334 @@ private static String featureLabel(ClassFeatures.Feature f) {
     return i > 0 ? f.name.substring(i + 2) : f.name; // "Font of Magic: Create Spell Slot" -> "Create Spell Slot"
 }
 
-// An effect this feature put on `t` itself (Rage, Innate Sorcery...), or null
-private CombatSpells.Effect ownFeatureEffect(Tok t, String name) {
-    for (CombatSpells.Effect e : t.effects) if (e.feature && e.spell.equals(name) && e.caster.equals(t.uid)) return e;
-    return null;
+// ---------------- the runtime's host ----------------
+public List<Tok> creatures() {
+    List<Tok> out = new ArrayList<>();
+    for (Tok t : tokens) if (!OBJ.equals(t.kind)) out.add(t);
+    return out;
 }
 
-// Why `t` can't use feature `a` right now ("" = it can)
-private String featureBlocker(Tok t, List<ClassFeatures.Active> all, ClassFeatures.Active a, boolean incap) {
-    ClassFeatures.Feature f = a.f;
-    if (!inCombat || t != active) return "Only on " + t.label + "'s turn.";
-    if (incap) return "Can't act: " + (t.down() ? "at 0 HP" : CombatConditions.incapacitatedBy(t.conditions)) + ".";
-    switch (f.activation) {
-        case ClassFeatures.ACTION: case ClassFeatures.MAGIC:
-            if (actionUsed) return "Action already used this turn.";
-            break;
-        case ClassFeatures.BONUS:
-            if (bonusAttackUsed) return "Bonus Action already used this turn.";
-            break;
-        case ClassFeatures.REACTION:
-            if (!t.hasReaction()) return "No Reaction left.";
-            break;
-        case ClassFeatures.INITIATIVE:
-            if (round != 1) return "Only when you roll Initiative (round 1).";
+public boolean inCombat() { return inCombat; }
+
+public int round() { return round; }
+
+public Tok active() { return active; }
+
+public int distance(Tok a, Tok b) { return distanceFt(a, b); }
+
+public int cover(Tok from, Tok to) {
+    int[] l = lineOfSight(from, to);
+    return l[0] == 1 ? 3 : l[1] > 0 ? 1 : 0;
+}
+
+public int light(Tok t) { return levelAt(t); }
+
+public boolean terrain(Tok t, String kind) {
+    if (t.x < 0 || t.y < 0 || t.x + t.size > model.width || t.y + t.size > model.height) return false;
+    if ("Difficult Terrain".equals(kind)) return difficultAt(t.x, t.y, t.size);
+    if ("Underwater".equals(kind)) {
+        for (int oy = 0; oy < t.size; oy++) for (int ox = 0; ox < t.size; ox++) if (model.floor[t.y + oy][t.x + ox] == 4) return true;
+    }
+    return false;
+}
+
+public int damage(Tok target, int amount, String type, Tok source) {
+    int taken = DamageRules.apply(Math.max(0, amount), type, target.damageMods());
+    pendingDamageTypes = type == null || type.isEmpty() ? new ArrayList<>() : new ArrayList<>(Collections.singletonList(type));
+    try {
+        return taken > 0 ? dealDamage(target, taken, source, false) : 0;
+    } finally {
+        pendingDamageTypes = new ArrayList<>();
+    }
+}
+
+public int heal(Tok t, int amount) { return healTok(t, amount); }
+
+public void addCondition(Tok t, String c) {
+    if (hasCond(t, c)) return;
+    t.conditions.add(c);
+    if (CombatConditions.incapacitated(t.conditions) && !t.concentration.isEmpty()) endConcentration(t, "Incapacitated");
+}
+
+public void removeCondition(Tok t, String c) {
+    t.conditions.removeIf(x -> x.equalsIgnoreCase(c));
+}
+
+public boolean hasEconomy(Tok t, String economy) {
+    switch (economy == null ? "" : economy) {
+        case FeatureSchema.E_REACTION: return inCombat && t.hasReaction();
+        case FeatureSchema.E_BONUS: return inCombat && t == active && !bonusAttackUsed;
+        case FeatureSchema.E_ACTION: return inCombat && t == active && !actionUsed;
+        default: return true;
+    }
+}
+
+public void spendEconomy(Tok t, String economy) {
+    switch (economy == null ? "" : economy) {
+        case FeatureSchema.E_REACTION: t.reactionsUsed++; break;
+        case FeatureSchema.E_BONUS: bonusAttackUsed = true; break;
+        case FeatureSchema.E_ACTION:
+            actionUsed = true;
+            attackAction = false;
             break;
         default:
     }
-    ClassFeatures.Active owner = ClassFeatures.poolOwner(all, a);
-    if (!f.shareWith.isEmpty() && owner == null) return "Needs " + f.shareWith + ".";
-    if (owner != null && featureUsesLeft(t, all, a) < (f.spendAny ? 1 : f.cost)) {
-        return "No uses left (" + owner.f.name + " recharges on a " + owner.f.recharge + ").";
-    }
-    if (f.needsAttack && !attackAction) return "Take the Attack action first.";
-    if (f.beforeAttack && (attackAction || attacksLeft < Math.max(1, t.attacksPerAction))) return "Only before your first attack roll this turn.";
-    if (f.extraAction && !actionUsed) return "Use your action first, then take another.";
-    if ((f.extraAction || f.beforeAttack || ClassFeatures.INITIATIVE.equals(f.activation)) && turnKey().equals(t.featureTurn.get(a.key()))) return "Already used this turn.";
-    if (f.hasEffect() && !f.shape && ClassFeatures.T_SELF.equals(f.target) && ownFeatureEffect(t, f.name) != null) return f.name + " is already active.";
-    if (f.shape && knownForms(t, a).isEmpty()) return "Choose " + f.name + " forms on the character sheet first.";
-    if (ClassFeatures.C_METAMAGIC.equals(f.choiceKind) && ClassFeatures.choices(t.source, a).isEmpty()) return "Choose Metamagic options on the character sheet first.";
-    if (ClassFeatures.RS_CREATE.equals(f.restore)) {
-        int pool = poolLeftByName(t, all, a, f.restorePool);
-        if (pool < ClassFeatures.SLOT_COST[1]) return "Needs at least " + ClassFeatures.SLOT_COST[1] + " " + f.restorePool + " uses.";
-    }
-    if (ClassFeatures.RS_CONVERT.equals(f.restore)) {
-        boolean any = false;
-        for (int i = 0; i < 9; i++) if (t.slots[i] > 0) any = true;
-        if (!any) return "No spell slots to convert.";
-    }
-    return "";
 }
 
-private int poolLeftByName(Tok t, List<ClassFeatures.Active> all, ClassFeatures.Active a, String name) {
-    ClassFeatures.Active o = ClassFeatures.find(all, a.cls, name);
-    if (o == null || o.f.uses == null) return 0;
-    Integer v = t.featureUses.get(o.key());
-    return v == null ? ClassFeatures.maxUses(o, t.source) : v;
+public void grant(Tok t, String what, int n, Tok toward) {
+    boolean mine = inCombat && t == active;
+    switch (what) {
+        case FeatureSchema.V_EXTRA_ACTION:
+            if (mine) {
+                actionUsed = false;
+                attackAction = false;
+                attacksLeft = Math.max(1, t.attacksPerAction);
+            }
+            break;
+        case "Additional Bonus Action": if (mine) bonusAttackUsed = false; break;
+        case "Additional Reaction": t.reactionsUsed = Math.max(0, t.reactionsUsed - 1); break;
+        case FeatureSchema.V_ATTACK_ACTION:
+            if (mine) t.extraAttacks += n;
+            else if (toward != null) prompts.add(() -> reactionAttack(t, toward, n));
+            break;
+        case FeatureSchema.V_UNARMED_STRIKE:
+            if (mine) t.extraStrikes += n;
+            else if (toward != null) prompts.add(() -> reactionAttack(t, toward, n));
+            break;
+        case "Dash":
+            if (mine) {
+                moveLeft += t.speed;
+                if (moveMode) computeReach();
+            }
+            t.turnActions.add("Dash");
+            break;
+        case "Disengage":
+            if (mine) disengaged = true;
+            t.turnActions.add("Disengage");
+            break;
+        case "Dodge":
+            t.dodging = true;
+            t.turnActions.add("Dodge");
+            break;
+        case "Hide": prompts.add(() -> hideCheck(t, "a class feature")); break;
+        case FeatureSchema.V_FREE_MOVE:
+            t.freeMove += n;
+            if (mine) {
+                moveLeft += n;
+                if (moveMode) computeReach();
+            } else {
+                note(t.label + " can move up to " + n + " ft. now without provoking Opportunity Attacks (drag its token).");
+            }
+            break;
+        default:
+            note(t.label + ": " + FeatureRuntime.grantText(what, n) + " (apply it at the table).");
+    }
 }
 
-// The Current Turn tab's CLASS FEATURES block: one button per usable feature, Extend for Rage-like effects, uses left
+// A reaction attack a feature grants on someone else's turn (Riposte, Retaliation): pick a weapon, then roll
+private void reactionAttack(Tok t, Tok target, int n) {
+    if (t.down() || target == null || target.down() || !tokens.contains(target)) {
+        flushPrompts();
+        return;
+    }
+    List<WeaponRules.Attack> ok = new ArrayList<>();
+    for (WeaponRules.Attack a : t.attacks) if (checkTarget(t, target, a).ok) ok.add(a);
+    if (ok.isEmpty()) {
+        note(t.label + " has no attack that reaches " + target.label + ".");
+        flushPrompts();
+        return;
+    }
+    JPanel body = new JPanel();
+    body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+    body.setOpaque(false);
+    body.add(muted(t.label + " can attack " + target.label + " (a feature's reaction attack). Pick a weapon:"));
+    body.add(Box.createRigidArea(new Dimension(0, 8)));
+    Runnable[] close = new Runnable[1];
+    for (WeaponRules.Attack a : ok) {
+        JButton b = App.overlayButton(a.name + " (" + WeaponRules.signed(a.toHit) + ", " + a.damageText() + ")", false);
+        b.setAlignmentX(Component.LEFT_ALIGNMENT);
+        b.addActionListener(e -> {
+            close[0].run();
+            showAttackRoll(board, t, target, a, checkTarget(t, target, a), true);
+        });
+        body.add(b);
+        body.add(Box.createRigidArea(new Dimension(0, 4)));
+    }
+    close[0] = App.showSheetOverlay(board, t.label + ": attack " + target.label, body, null, this::flushPrompts);
+}
+
+// Forced movement and teleports: pushes / pulls follow a straight line and stop at walls and creatures; a teleport or a
+// move in any direction lets the player pick the square (the board highlights where it can go)
+public void move(Tok t, Tok from, String how, int ft) {
+    int steps = Math.max(0, ft / 5);
+    if (steps == 0 || t == null) return;
+    if (FeatureSchema.V_PUSH.equals(how) || FeatureSchema.V_PULL.equals(how)) {
+        if (from == null || from == t) return;
+        int dx = Integer.signum((t.x + t.size / 2) - (from.x + from.size / 2)), dy = Integer.signum((t.y + t.size / 2) - (from.y + from.size / 2));
+        if (FeatureSchema.V_PULL.equals(how)) { dx = -dx; dy = -dy; }
+        if (dx == 0 && dy == 0) dx = 1;
+        int moved = 0;
+        for (int i = 0; i < steps; i++) {
+            if (FeatureSchema.V_PULL.equals(how) && distanceFt(t, from) <= 5) break;
+            if (!canStep(t, t.x, t.y, dx, dy) || !fits(t, t.size, t.x + dx, t.y + dy, true)) break;
+            t.x += dx;
+            t.y += dy;
+            moved++;
+        }
+        if (moved > 0) note(t.label + " is " + (FeatureSchema.V_PULL.equals(how) ? "pulled " : "pushed ") + moved * 5 + " ft.");
+        return;
+    }
+    startTeleport(t, ft);
+}
+
+// Teleport placement: squares within `ft` the creature fits in (line of sight not needed for the highlight; it's on the player)
+private Tok teleporting;
+private int teleportFt;
+
+private boolean teleportOk(Tok t, int x, int y) {
+    if (x + t.size > model.width || y + t.size > model.height) return false;
+    return (x != t.x || y != t.y) && distanceAt(t, x, y, t.size) <= teleportFt && fits(t, t.size, x, y, true);
+}
+
+private void startTeleport(Tok t, int ft) {
+    teleporting = t;
+    teleportFt = ft;
+    setStatus(t.label + " can move up to " + ft + " ft. (teleport): click a highlighted square, or Esc to stay.");
+    board.repaint();
+}
+
+public int[] slots(Tok t) {
+    if (!t.slotsLoaded) loadSlots(t);
+    return t.slots;
+}
+
+public int[] maxSlots(Tok t) { return maxSlotsOf(t); }
+
+static final String FEATURE_CAST = "★ "; // free casts a feature granted in this encounter: freeCasts key = this + spell name
+
+public void freeCast(Tok t, String key, String spell, int n) {
+    t.freeCasts.merge(FEATURE_CAST + spell, n, Integer::sum);
+}
+
+public void shape(Tok t, CombatSpells.Effect e) {
+    // addEffect already re-reads the token in its form
+}
+
+public void concentrate(Tok t, String what) { startConcentration(t, what); }
+
+public FeatureRuntime.SaveResult save(Tok who, String ability, int dc, Tok source) {
+    SaveRoll r = rollSave(who, ability, dc, 0, false, false, source, "save");
+    FeatureRuntime.SaveResult s = new FeatureRuntime.SaveResult();
+    s.success = r.success;
+    s.natural = r.natural;
+    s.total = r.total;
+    return s;
+}
+
+public Random rng() { return rng; }
+
+// ---------------- offers ----------------
+// Asks about each optional offer in turn (free ones were already applied by the runtime), then runs `then`
+private void presentOffers(List<FeatureRuntime.Offer> offers, Runnable then) {
+    if (offers == null || offers.isEmpty()) {
+        if (then != null) then.run();
+        return;
+    }
+    FeatureRuntime.Offer o = offers.get(0);
+    List<FeatureRuntime.Offer> rest = new ArrayList<>(offers.subList(1, offers.size()));
+    if (!stillOffered(o)) {
+        presentOffers(rest, then);
+        return;
+    }
+    JPanel body = new JPanel();
+    body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+    body.setOpaque(false);
+    JLabel l = new JLabel("<html><div style='width:420px'><b>" + App.escapeHtml(o.owner.label) + "</b> can use <b>" + App.escapeHtml(o.name()) + "</b>"
+            + (o.economy.isEmpty() ? "" : " (" + App.escapeHtml(o.economy) + ")") + offerCost(o) + ".<br><span style='color:#aaa5a0'>"
+            + App.escapeHtml(CustomAssets.snippet(o.a.f.description, 260)) + "</span></div></html>");
+    l.setForeground(App.TEXT_LIGHT);
+    l.setAlignmentX(Component.LEFT_ALIGNMENT);
+    body.add(l);
+    body.add(Box.createRigidArea(new Dimension(0, 10)));
+    Runnable[] close = new Runnable[1];
+    boolean[] chosen = {false};
+    JButton use = App.overlayButton("Use " + o.name(), true);
+    JButton skip = App.overlayButton("Not now", false);
+    use.addActionListener(e -> {
+        chosen[0] = true;
+        close[0].run();
+        FeatureRuntime.apply(o);
+        persistSoon();
+        refreshAll();
+        presentOffers(rest, then);
+    });
+    skip.addActionListener(e -> close[0].run());
+    JPanel foot = new JPanel(new BorderLayout());
+    foot.setOpaque(false);
+    foot.setAlignmentX(Component.LEFT_ALIGNMENT);
+    foot.add(skip, BorderLayout.WEST);
+    foot.add(use, BorderLayout.EAST);
+    body.add(foot);
+    close[0] = App.showSheetOverlay(board, o.owner.label + ": " + o.name() + "?", body, use, () -> {
+        if (!chosen[0]) presentOffers(rest, then);
+    });
+}
+
+private boolean stillOffered(FeatureRuntime.Offer o) {
+    if (o.applied || o.owner.dead) return false;
+    if (!o.economy.isEmpty() && !hasEconomy(o.owner, o.economy)) return false;
+    return FeatureRuntime.canPay(o.owner, o.a);
+}
+
+private String offerCost(FeatureRuntime.Offer o) {
+    int left = FeatureRuntime.usesLeft(o.owner, o.a);
+    if (left < 0) return "";
+    return ", " + left + " use" + (left == 1 ? "" : "s") + " left";
+}
+
+// Queues a trigger's optional offers as a prompt (shown with the others once the current overlay closes)
+private void queueOffers(List<FeatureRuntime.Offer> offers) {
+    if (offers == null || offers.isEmpty()) return;
+    prompts.add(() -> presentOffers(offers, this::flushPrompts));
+}
+
+// ---------------- the Current Turn tab's CLASS FEATURES block ----------------
 private void addFeatureSection(Tok t, boolean incap) {
     List<ClassFeatures.Active> all = featuresOf(t);
     List<ClassFeatures.Active> usable = new ArrayList<>();
-    for (ClassFeatures.Active a : all) if (a.f.usable() && !ClassFeatures.REST.equals(a.f.activation)) usable.add(a);
-    List<CombatSpells.Effect> sustained = new ArrayList<>();
-    for (CombatSpells.Effect e : t.effects) if (e.feature && e.sustain && e.caster.equals(t.uid)) sustained.add(e);
-    if (usable.isEmpty() && sustained.isEmpty()) return;
+    for (ClassFeatures.Active a : all) {
+        Map<String, Object> act = FeatureRuntime.activeEntry(a);
+        if (act != null && !FeatureSchema.E_OUTSIDE.equals(CustomAssets.str(act, "economy"))) usable.add(a);
+    }
+    List<CombatSpells.Effect> sustained = new ArrayList<>(FeatureRuntime.extendable(t));
+    for (CombatSpells.Effect e : t.effects) if (e.feature && e.sustain && e.caster.equals(t.uid) && !sustained.contains(e)) sustained.add(e);
+    if (usable.isEmpty() && sustained.isEmpty() && formEffect(t) == null) return;
     addSide(sectionCaption("CLASS FEATURES"));
     JPanel grid = new JPanel(new GridLayout(0, 2, 6, 6));
     grid.setOpaque(false);
     for (ClassFeatures.Active a : usable) {
-        String why = featureBlocker(t, all, a, incap);
-        int left = featureUsesLeft(t, all, a);
+        String why = FeatureRuntime.blocker(t, a);
+        int left = FeatureRuntime.usesLeft(t, a);
+        String eco = CustomAssets.str(FeatureRuntime.activeEntry(a), "economy");
         String label = featureLabel(a.f) + (left >= 0 ? " (" + left + ")" : "");
         String what = String.join(" · ", ClassFeatures.mechanics(a.f, t.source, a.clsLevel, all, a.cls));
-        JButton b = economyButton(label, featureColor(a.f.activation),
+        JButton b = economyButton(label, featureColor(eco),
                 "<html><div style='width:320px'><b>" + App.escapeHtml(a.f.name) + "</b> (" + App.escapeHtml(a.source) + ")<br>"
                         + App.escapeHtml(why.isEmpty() ? what : why) + "</div></html>");
         b.setEnabled(why.isEmpty());
-        b.addActionListener(e -> {
-            pendingForm = ""; // a fresh use: Wild Shape asks for its form again
-            useFeature(b, t, all, a);
-        });
+        b.addActionListener(e -> useFeature(b, t, a));
         grid.add(b);
     }
     for (CombatSpells.Effect e : sustained) {
-        JButton ext = economyButton("Extend " + e.spell, BONUS_COLOR, t.sustained ? e.spell + " is already extended this round (it attacked, forced a save or was extended)."
+        boolean extended = t.sustained || FeatureRuntime.eventSince(t, FeatureSchema.V_EXTENDED, e) || FeatureRuntime.eventSince(t, FeatureSchema.V_ATTACKED, e)
+                || FeatureRuntime.eventSince(t, FeatureSchema.V_FORCED_SAVE, e);
+        JButton ext = economyButton("Extend " + e.spell, BONUS_COLOR, extended ? e.spell + " is already kept going this round (it attacked, forced a save or was extended)."
                 : "Bonus Action: keep " + e.spell + " going until the end of your next turn without attacking");
-        ext.setEnabled(!incap && !bonusAttackUsed && !t.sustained && t == active);
+        ext.setEnabled(!incap && !bonusAttackUsed && !extended && t == active);
         ext.addActionListener(ev -> {
             bonusAttackUsed = true;
             t.sustained = true;
+            FeatureRuntime.count(t, FeatureSchema.V_EXTENDED);
             setStatus(t.label + " extends " + e.spell + " (Bonus Action).");
             persistSoon();
             refreshAll();
@@ -8637,9 +9315,10 @@ private void addFeatureSection(Tok t, boolean incap) {
     addSide(grid);
     // uses left per pool (combat copy): click to adjust
     List<String> pools = new ArrayList<>();
-    for (ClassFeatures.Active a : all) {
+    for (ClassFeatures.Active a : ClassFeatures.active(t.source)) {
         if (!a.f.hasUses()) continue;
-        pools.add(a.f.name + " " + featureUsesLeft(t, all, a) + "/" + ClassFeatures.maxUses(a, t.source));
+        Integer v = t.featureUses.get(a.key());
+        pools.add(a.f.name + " " + (v == null ? ClassFeatures.maxUses(a, t.source) : v) + "/" + ClassFeatures.maxUses(a, t.source));
     }
     if (!pools.isEmpty()) {
         gap(4);
@@ -8655,7 +9334,7 @@ private void addFeatureSection(Tok t, boolean incap) {
 
 // Adjust a token's feature uses for this encounter (the sheet isn't changed)
 private void showFeatureUsesEditor(Component anchor, Tok t) {
-    List<ClassFeatures.Active> all = featuresOf(t);
+    List<ClassFeatures.Active> all = ClassFeatures.active(t.source);
     JPanel body = new JPanel();
     body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
     body.setOpaque(false);
@@ -8665,7 +9344,8 @@ private void showFeatureUsesEditor(Component anchor, Tok t) {
     for (ClassFeatures.Active a : all) {
         if (!a.f.hasUses()) continue;
         int max = ClassFeatures.maxUses(a, t.source);
-        JSpinner sp = new JSpinner(new SpinnerNumberModel(Math.min(max, featureUsesLeft(t, all, a)), 0, Math.max(0, max), 1));
+        Integer cur = t.featureUses.get(a.key());
+        JSpinner sp = new JSpinner(new SpinnerNumberModel(Math.min(max, cur == null ? max : cur), 0, Math.max(0, max), 1));
         sp.setPreferredSize(new Dimension(64, 28));
         styleSpinner(sp);
         JPanel r = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
@@ -8698,95 +9378,91 @@ private void showFeatureUsesEditor(Component anchor, Tok t) {
     close[0] = App.showSheetOverlay(board, "Feature uses: " + t.label, body, ok);
 }
 
-// Creatures a feature can target from `t` (range, team, creature type)
-private List<Tok> featureCandidates(Tok t, ClassFeatures.Active a) {
-    ClassFeatures.Feature f = a.f;
-    List<Tok> out = new ArrayList<>();
-    if (ClassFeatures.T_SELF.equals(f.target)) {
-        out.add(t);
-        return out;
+// Using a feature: the choices it needs first (Metamagic option, slot to create / convert, form, damage type, targets,
+// points to spend), then FeatureRuntime.apply
+private void useFeature(Component anchor, Tok t, ClassFeatures.Active a) {
+    if (animating) return;
+    FeatureRuntime.Offer o = FeatureRuntime.prepare(t, a);
+    if (o == null) return;
+    if (ClassFeatures.C_METAMAGIC.equals(a.f.choiceKind)) {
+        chooseMetamagic(t, a);
+        return;
     }
-    boolean healing = f.heal != null;
-    for (Tok o : tokens) {
-        if (OBJ.equals(o.kind) || o.dead) continue;
-        boolean self = o == t;
-        boolean ally = self || (t.team >= 0 && o.team == t.team);
-        switch (f.target) {
-            case ClassFeatures.T_ALLY: case ClassFeatures.T_ALLIES: if (!ally) continue; break;
-            case ClassFeatures.T_OTHER_ALLY: if (!ally || self) continue; break;
-            case ClassFeatures.T_ENEMY: case ClassFeatures.T_ENEMIES: if (ally) continue; break;
-            default: if (self) continue; // One creature
+    for (Map<String, Object> e : FeatureRuntime.effects(a)) {
+        List<String> v = FeatureSchema.values(e);
+        if (FeatureSchema.F_RESOURCE.equals(e.get("type")) && (v.contains(FeatureSchema.V_TO_SLOT) || v.contains(FeatureSchema.V_FROM_SLOT))) {
+            showFontOfMagic(t, a, o, v.contains(FeatureSchema.V_TO_SLOT), e);
+            return;
         }
-        if (o.down() && !healing) continue;
-        if (!self && distanceFt(t, o) > Math.max(5, f.range)) continue;
-        if (!f.onlyTypes.isEmpty() && !CombatSpells.isAny(CombatSpells.creatureType(o.source, PC.equals(o.kind)), f.onlyTypes.toArray(new String[0]))) continue;
-        out.add(o);
     }
-    return out;
+    continueUse(t, a, o);
 }
 
-// Using a feature: options it needs first (Metamagic option, points to spend, slot to create / convert, damage type),
-// then targets, then resolveFeature
-private void useFeature(Component anchor, Tok t, List<ClassFeatures.Active> all, ClassFeatures.Active a) {
-    if (animating) return;
-    ClassFeatures.Feature f = a.f;
-    if (ClassFeatures.C_METAMAGIC.equals(f.choiceKind)) {
-        chooseMetamagic(t, all, a);
-        return;
+private void continueUse(Tok t, ClassFeatures.Active a, FeatureRuntime.Offer o) {
+    boolean shape = false;
+    List<String> types = new ArrayList<>();
+    for (Map<String, Object> e : FeatureRuntime.effects(a)) {
+        if (FeatureSchema.F_SHAPE.equals(e.get("type"))) shape = true;
+        if (FeatureSchema.F_DAMAGE.equals(e.get("type"))) for (String ty : FeatureSchema.sub(e, FeatureSchema.V_DMG_TYPE)) if (!types.contains(ty)) types.add(ty);
     }
-    if (ClassFeatures.RS_CREATE.equals(f.restore) || ClassFeatures.RS_CONVERT.equals(f.restore)) {
-        showFontOfMagic(t, all, a, ClassFeatures.RS_CREATE.equals(f.restore));
-        return;
-    }
-    if (f.shape && pendingForm.isEmpty()) {
+    if (shape && o.form.isEmpty()) {
         chooseForm(t, a, id -> {
-            pendingForm = id; // read by applyFeatureEffect; cleared after resolveFeature and on the next button press
-            useFeature(anchor, t, all, a);
+            o.form = id;
+            continueUse(t, a, o);
         });
         return;
     }
-    java.util.function.Consumer<String> withType = type -> pickFeatureTargets(t, a, targets -> {
-        if (f.spendAny) chooseSpendAmount(t, all, a, targets, type);
-        else resolveFeature(t, all, a, targets, type, -1, false);
-    });
-    if (f.damage != null && !f.damageType2.isEmpty()) {
-        // the damage type is chosen when it's used (Divine Spark: Radiant or Necrotic)
+    if (types.size() > 1 && o.damageType == null) {
         JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         row.setOpaque(false);
         Runnable[] close = new Runnable[1];
-        for (String ty : new String[]{f.damageType, f.damageType2}) {
+        for (String ty : types) {
             JButton b = App.overlayButton(ty, true);
             b.addActionListener(e -> {
                 close[0].run();
-                withType.accept(ty);
+                o.damageType = ty;
+                continueUse(t, a, o);
             });
             row.add(b);
         }
         JPanel body = new JPanel(new BorderLayout(0, 10));
         body.setOpaque(false);
-        body.add(muted("Damage type for " + f.name + " (healing ignores it):"), BorderLayout.NORTH);
+        body.add(muted("Damage type for " + a.f.name + ":"), BorderLayout.NORTH);
         body.add(row, BorderLayout.CENTER);
-        close[0] = App.showSheetOverlay(board, f.name, body, null);
+        close[0] = App.showSheetOverlay(board, a.f.name, body, null);
         return;
     }
-    withType.accept(f.damageType);
+    if (FeatureRuntime.picksTargets(a) && o.targets == null) {
+        pickFeatureTargets(t, a, targets -> {
+            o.targets = targets;
+            continueUse(t, a, o);
+        });
+        return;
+    }
+    if (CustomAssets.bool(FeatureRuntime.uses(a), "spendAny") && o.spend < 0) {
+        chooseSpendAmount(t, a, o);
+        return;
+    }
+    finishUse(o);
 }
 
-// One target: a list to click; several (in range): all preselected with checkboxes; Self: straight on
+private void finishUse(FeatureRuntime.Offer o) {
+    FeatureRuntime.apply(o);
+    pendingForm = "";
+    persistSoon();
+    refreshAll();
+    flushPrompts();
+}
+
+// One target: a list to click; several: checkboxes (all preselected for an area); creatures the feature can't affect are left out
 private void pickFeatureTargets(Tok t, ClassFeatures.Active a, java.util.function.Consumer<List<Tok>> then) {
-    ClassFeatures.Feature f = a.f;
-    List<Tok> cands = featureCandidates(t, a);
-    if (ClassFeatures.T_SELF.equals(f.target)) {
-        then.accept(cands);
-        return;
-    }
-    boolean group = ClassFeatures.T_ALLIES.equals(f.target) || ClassFeatures.T_ENEMIES.equals(f.target);
+    List<Tok> cands = FeatureRuntime.candidates(t, a);
+    int max = FeatureRuntime.maxTargets(t, a);
+    boolean group = max != 1;
     JPanel body = new JPanel();
     body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
     body.setOpaque(false);
-    String where = f.target.toLowerCase() + (f.range > 0 ? " within " + Math.max(5, f.range) + " ft." : "")
-            + (f.onlyTypes.isEmpty() ? "" : " (" + String.join(", ", f.onlyTypes) + " only)");
-    body.add(muted(cands.isEmpty() ? "No creature in range: " + where + "." : (group ? "Affects " : "Choose ") + where + "."));
+    body.add(muted(cands.isEmpty() ? "No creature " + a.f.name + " can affect is in range." : group ? "Creatures it affects" + (max > 1 ? " (up to " + max + ")" : "") + ":" : "Choose a creature:"));
     body.add(Box.createRigidArea(new Dimension(0, 8)));
     Runnable[] close = new Runnable[1];
     Map<Tok, JCheckBox> boxes = new LinkedHashMap<>();
@@ -8803,7 +9479,7 @@ private void pickFeatureTargets(Tok t, ClassFeatures.Active a, java.util.functio
         l.setForeground(App.TEXT_LIGHT);
         r.add(l, BorderLayout.CENTER);
         if (group) {
-            JCheckBox cb = new JCheckBox("", true);
+            JCheckBox cb = new JCheckBox("", max == 0 || boxes.size() < max);
             cb.setOpaque(false);
             boxes.put(o, cb);
             r.add(cb, BorderLayout.EAST);
@@ -8816,12 +9492,19 @@ private void pickFeatureTargets(Tok t, ClassFeatures.Active a, java.util.functio
         body.add(r);
         body.add(Box.createRigidArea(new Dimension(0, 4)));
     }
+    JLabel err = new JLabel(" ");
+    err.setForeground(App.ACCENT_HOVER);
+    err.setAlignmentX(Component.LEFT_ALIGNMENT);
     if (group) {
-        JButton go = App.overlayButton("Use " + f.name, true);
-        go.setEnabled(!cands.isEmpty());
+        body.add(err);
+        JButton go = App.overlayButton("Use " + a.f.name, true);
         go.addActionListener(e -> {
             List<Tok> sel = new ArrayList<>();
             for (Map.Entry<Tok, JCheckBox> en : boxes.entrySet()) if (en.getValue().isSelected()) sel.add(en.getKey());
+            if (max > 0 && sel.size() > max) {
+                err.setText("Pick at most " + max + ".");
+                return;
+            }
             close[0].run();
             then.accept(sel);
         });
@@ -8832,34 +9515,41 @@ private void pickFeatureTargets(Tok t, ClassFeatures.Active a, java.util.functio
         body.add(Box.createRigidArea(new Dimension(0, 6)));
         body.add(foot);
     }
-    close[0] = App.showSheetOverlay(board, f.name + ": " + (group ? "targets" : "choose a target"), body, null);
+    close[0] = App.showSheetOverlay(board, a.f.name + ": " + (group ? "targets" : "choose a target"), body, null);
 }
 
-// Lay on Hands: how many points to spend (1 point = 1 Hit Point), and whether to also remove a condition
-private void chooseSpendAmount(Tok t, List<ClassFeatures.Active> all, ClassFeatures.Active a, List<Tok> targets, String type) {
-    ClassFeatures.Feature f = a.f;
-    int left = featureUsesLeft(t, all, a);
-    Tok target = targets.isEmpty() ? t : targets.get(0);
+// Pools of points (Lay on Hands): how many to spend, and whether to also end the conditions it can cure
+private void chooseSpendAmount(Tok t, ClassFeatures.Active a, FeatureRuntime.Offer o) {
+    int left = Math.max(0, FeatureRuntime.usesLeft(t, a));
+    Tok target = o.targets == null || o.targets.isEmpty() ? t : o.targets.get(0);
     int missing = Math.max(0, target.maxHp - target.hp);
+    boolean heals = false;
+    List<String> curable = new ArrayList<>();
+    int cureCost = 0;
+    for (Map<String, Object> e : FeatureRuntime.effects(a)) {
+        if (FeatureSchema.F_HEAL.equals(e.get("type"))) heals = true;
+        if (FeatureSchema.F_REMOVE.equals(e.get("type"))) {
+            cureCost = Math.max(cureCost, CustomAssets.intVal(e, "cost", 0));
+            for (String c : FeatureSchema.values(e)) if (hasCond(target, c)) curable.add(c);
+        }
+    }
     JPanel body = new JPanel();
     body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
     body.setOpaque(false);
-    body.add(muted(f.name + ": " + left + " points left. " + target.label + " is missing " + missing + " Hit Points."));
+    body.add(muted(a.f.name + ": " + left + " left. " + target.label + " is missing " + missing + " Hit Points."));
     body.add(Box.createRigidArea(new Dimension(0, 8)));
-    JSpinner amount = new JSpinner(new SpinnerNumberModel(Math.min(left, Math.max(missing, f.heal != null ? 1 : 0)), 0, left, 1));
+    JSpinner amount = new JSpinner(new SpinnerNumberModel(Math.min(left, Math.max(missing, heals ? 1 : 0)), 0, left, 1));
     amount.setPreferredSize(new Dimension(70, 28));
     styleSpinner(amount);
     JPanel r = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
     r.setOpaque(false);
     r.setAlignmentX(Component.LEFT_ALIGNMENT);
-    r.add(muted2(f.heal != null ? "Points to heal:" : "Points to spend:"));
+    r.add(muted2(heals ? "To spend on healing:" : "To spend:"));
     r.add(amount);
     body.add(r);
     JCheckBox cure = null;
-    List<String> curable = new ArrayList<>();
-    for (String c : f.removeConds) if (hasCond(target, c)) curable.add(c);
     if (!curable.isEmpty()) {
-        cure = new JCheckBox("Also remove " + String.join(", ", curable) + " (" + f.removeCost + " more points)", false);
+        cure = new JCheckBox("Also end " + String.join(", ", curable) + (cureCost > 0 ? " (" + cureCost + " more each)" : ""), false);
         cure.setOpaque(false);
         cure.setForeground(App.TEXT_LIGHT);
         cure.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -8870,208 +9560,33 @@ private void chooseSpendAmount(Tok t, List<ClassFeatures.Active> all, ClassFeatu
     err.setAlignmentX(Component.LEFT_ALIGNMENT);
     body.add(err);
     Runnable[] close = new Runnable[1];
-    JButton go = App.overlayButton("Use " + f.name, true);
+    JButton go = App.overlayButton("Use " + a.f.name, true);
     final JCheckBox cureF = cure;
+    final int each = cureCost, cures = curable.size();
     go.addActionListener(e -> {
         commit(amount);
         int pts = (Integer) amount.getValue();
         boolean doCure = cureF != null && cureF.isSelected();
-        if (pts + (doCure ? f.removeCost : 0) > left) {
-            err.setText("Not enough points: " + left + " left.");
+        if (pts + (doCure ? each * cures : 0) > left) {
+            err.setText("Not enough: " + left + " left.");
             return;
         }
         if (pts <= 0 && !doCure) {
-            err.setText("Spend at least 1 point.");
+            err.setText("Spend at least 1.");
             return;
         }
         close[0].run();
-        resolveFeature(t, all, a, targets, type, pts, doCure);
+        o.spend = pts;
+        if (!doCure) o.skip.add(FeatureSchema.F_REMOVE);
+        if (pts <= 0) o.skip.add(FeatureSchema.F_HEAL);
+        finishUse(o);
     });
     JPanel foot = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
     foot.setOpaque(false);
     foot.setAlignmentX(Component.LEFT_ALIGNMENT);
     foot.add(go);
     body.add(foot);
-    close[0] = App.showSheetOverlay(board, f.name + ": " + target.label, body, go);
-}
-
-// Pays the feature's cost and resolves its parts. `spend` >= 0: points chosen (spendAny); `cure`: remove its conditions too.
-private void resolveFeature(Tok t, List<ClassFeatures.Active> all, ClassFeatures.Active a, List<Tok> targets, String type, int spend, boolean cure) {
-    ClassFeatures.Feature f = a.f;
-    Map<?, ?> rec = t.source;
-    int lv = a.clsLevel;
-    List<String> log = new ArrayList<>();
-    // ---- pay ----
-    switch (f.activation) {
-        case ClassFeatures.ACTION: case ClassFeatures.MAGIC:
-            actionUsed = true;
-            attackAction = false;
-            break;
-        case ClassFeatures.BONUS:
-            bonusAttackUsed = true;
-            break;
-        case ClassFeatures.REACTION:
-            t.reactionsUsed++;
-            break;
-        default:
-    }
-    int cost = spend >= 0 ? spend + (cure ? f.removeCost : 0) : f.cost;
-    spendFeatureUses(t, all, a, cost);
-    t.featureTurn.put(a.key(), turnKey());
-    if (f.hasEffect() && f.sustain) t.sustained = true; // starting Rage counts as extending it this turn
-    // ---- turn economy ----
-    if (f.extraAction) {
-        actionUsed = false;
-        attackAction = false;
-        attacksLeft = Math.max(1, t.attacksPerAction);
-        log.add("takes one more action");
-    }
-    for (String act : f.actions) {
-        switch (act) {
-            case "Dash": moveLeft += t.speed; log.add("Dashes (+" + t.speed + " ft.)"); if (moveMode) computeReach(); break;
-            case "Disengage": disengaged = true; log.add("Disengages"); break;
-            case "Dodge": t.dodging = true; log.add("Dodges"); break;
-            case "Hide": prompts.add(() -> hideCheck(t, f.name)); break;
-            default:
-        }
-    }
-    if (f.strikes > 0) {
-        t.extraStrikes += f.strikes;
-        log.add("can make " + f.strikes + " Unarmed Strike" + (f.strikes == 1 ? "" : "s") + " (Attack button)");
-    }
-    // ---- resources ----
-    if (ClassFeatures.RS_POOL.equals(f.restore)) {
-        ClassFeatures.Active pool = ClassFeatures.find(all, a.cls, f.restorePool);
-        if (pool != null) {
-            t.featureUses.put(pool.key(), ClassFeatures.maxUses(pool, rec));
-            log.add("regains all " + pool.f.name + " uses");
-        }
-    } else if (ClassFeatures.RS_PACT.equals(f.restore)) {
-        int max = maxSlotsOf(t)[9];
-        int before = t.slots[9];
-        t.slots[9] = Math.min(max, t.slots[9] + (max + 1) / 2);
-        log.add("regains " + (t.slots[9] - before) + " Pact Magic slot" + (t.slots[9] - before == 1 ? "" : "s"));
-    }
-    if (f.noSpells && f.hasEffect() && !t.concentration.isEmpty()) endConcentration(t, f.name + ": can't concentrate");
-    // ---- per target: healing (allies), damage / save (enemies), lasting effect ----
-    int dc = ClassFeatures.saveDc(rec, f, a.cls);
-    List<Tok> harmed = new ArrayList<>();
-    for (Tok o : targets) {
-        boolean ally = o == t || (t.team >= 0 && o.team == t.team);
-        boolean harm = f.damage != null || (!f.save.isEmpty());
-        if (f.heal != null && (ally || !harm)) {
-            int amount = f.spendAny ? Math.max(0, spend) : f.heal.roll(rng, rec, lv);
-            int got = amount > 0 ? healTok(o, amount) : 0;
-            if (amount > 0) log.add((o == t ? "regains " : "heals " + o.label + " for ") + got + " HP" + (f.spendAny ? "" : " (" + f.heal.text(rec, lv) + ")"));
-            if (cure) {
-                for (String c : f.removeConds) {
-                    if (!hasCond(o, c)) continue;
-                    o.conditions.removeIf(x -> x.equalsIgnoreCase(c));
-                    log.add("ends " + c + " on " + (o == t ? "itself" : o.label));
-                }
-            }
-            if (f.hasEffect() && f.save.isEmpty()) applyFeatureEffect(t, o, a, dc);
-            continue;
-        }
-        if (harm && !ally) {
-            harmed.add(o);
-            continue;
-        }
-        if (f.hasEffect()) applyFeatureEffect(t, o, a, dc);
-        if (f.tempHp != null) {
-            int th = f.tempHp.roll(rng, rec, lv);
-            if (th > o.tempHp) o.tempHp = th;
-            log.add((o == t ? "gains " : o.label + " gains ") + th + " Temporary Hit Points");
-        }
-        if (f.hasEffect() && f.tempHp == null) log.add((o == t ? "is" : o.label + " is") + " under " + f.name);
-    }
-    String head = t.label + " uses " + f.name + (cost > 0 && ClassFeatures.poolOwner(all, a) != null ? " (" + featureUsesLeft(t, all, a) + " left)" : "");
-    if (!harmed.isEmpty()) {
-        int dmg = f.damage != null ? f.damage.roll(rng, rec, lv) : 0;
-        String dt = type == null ? "" : type;
-        List<SaveRoll> saves = new ArrayList<>();
-        for (Tok o : harmed) saves.add(rollSave(o, f.save, dc, 0, false, false));
-        if (!f.save.isEmpty()) t.sustained = true;
-        String intro = head + (log.isEmpty() ? "" : ": " + String.join(", ", log)) + ". "
-                + (f.damage != null ? "Damage " + f.damage.text(rec, lv) + " = " + dmg + " " + dt.toLowerCase()
-                + (f.save.isEmpty() ? "." : ", " + f.save + " save DC " + dc + (f.half ? " for half." : " negates.")) : f.save + " save DC " + dc + ".")
-                + (f.hasEffect() && !f.conds.isEmpty() ? " On a failure: " + String.join(" and ", f.conds) + " (" + f.duration.toLowerCase() + ")." : "");
-        showSaveList(f.name, intro, saves, rows -> {
-            List<String> res = new ArrayList<>();
-            for (SaveRoll r : rows) {
-                Tok o = r.who;
-                if (f.damage != null) {
-                    int raw = r.success ? (f.half ? dmg / 2 : 0) : dmg;
-                    int taken = DamageRules.apply(raw, dt, o.damageMods());
-                    if (taken > 0) dealDamage(o, taken, t, false);
-                    res.add(o.label + " takes " + taken);
-                }
-                if (!r.success && f.hasEffect()) {
-                    applyFeatureEffect(t, o, a, dc);
-                    if (!f.conds.isEmpty()) res.add(o.label + " is " + String.join(" and ", f.conds));
-                }
-            }
-            setStatus(f.name + ": " + (res.isEmpty() ? "no effect." : String.join(", ", res) + "."));
-        });
-    } else {
-        setStatus(head + (log.isEmpty() ? "." : ": " + String.join(", ", log) + "."));
-    }
-    pendingForm = "";
-    persistSoon();
-    refreshAll();
-    if (!prompts.isEmpty()) SwingUtilities.invokeLater(this::flushPrompts);
-}
-
-// Puts a feature's lasting effect on `o` (replacing the same effect from the same creature)
-private void applyFeatureEffect(Tok t, Tok o, ClassFeatures.Active a, int dc) {
-    ClassFeatures.Feature f = a.f;
-    for (CombatSpells.Effect old : new ArrayList<>(o.effects)) if (old.feature && old.spell.equals(f.name) && old.caster.equals(t.uid)) removeEffect(o, old);
-    CombatSpells.Effect e = new CombatSpells.Effect();
-    e.spell = f.name;
-    e.caster = t.uid;
-    e.feature = true;
-    e.choice = a.cls;
-    e.castRound = round;
-    e.dc = dc;
-    boolean own = inCombat && t == active;
-    if (f.sustain) {
-        e.casterStarts = 100; // up to 10 minutes, ended earlier by onTurnEnd when it isn't extended
-    } else {
-        switch (f.duration) {
-            case ClassFeatures.D_TURN: e.casterEnds = 1; break;
-            case ClassFeatures.D_START: e.casterStarts = 1; break;
-            case ClassFeatures.D_END_NEXT: e.casterEnds = own ? 2 : 1; break;
-            case ClassFeatures.D_MINUTE: e.casterStarts = 10; break;
-            case ClassFeatures.D_10MIN: e.casterStarts = 100; break;
-            default: break; // 1 hour: kept after the fight
-        }
-    }
-    e.conds = new ArrayList<>(f.conds);
-    e.ac = f.ac;
-    e.speed = f.speed;
-    e.advAgainst = f.advAgainst;
-    e.sustain = f.sustain;
-    e.endOnDamage = f.endOnDamage;
-    e.endOnIncap = f.endOnIncap;
-    e.noSpells = f.noSpells;
-    e.advStr = f.advStr;
-    e.recklessAtk = f.recklessAtk;
-    e.advSpellAtk = f.advSpellAtk;
-    e.dcBonus = f.dcBonus;
-    e.resist = new ArrayList<>(f.resist);
-    e.advSaves = new ArrayList<>(f.advSaves);
-    if (f.shape) {
-        e.form = pendingForm; // Wild Shape: the creature form chosen when it was used
-        // using Wild Shape again replaces the old form (even one from another feature)
-        CombatSpells.Effect old = formEffect(o);
-        if (old != null) removeEffect(o, old);
-    }
-    if (f.meleeDamage != null) e.meleeDmg = f.meleeDamage.eval(t.source, a.clsLevel);
-    if (f.inspiration != null) {
-        e.inspDie = f.inspiration.sides(t.source, a.clsLevel);
-        e.inspCount = Math.max(1, f.inspiration.count(t.source, a.clsLevel));
-    }
-    addEffect(o, e);
+    close[0] = App.showSheetOverlay(board, a.f.name + ": " + target.label, body, go);
 }
 
 // Wild Shape: the creature form picked when the feature is used (an NPC id; "" outside that flow)
@@ -9095,13 +9610,18 @@ private List<Map<String, Object>> knownForms(Tok t, ClassFeatures.Active a) {
 
 // Pick one of the known forms (each row shows its numbers; ⓘ opens the full stat block)
 private void chooseForm(Tok t, ClassFeatures.Active a, java.util.function.Consumer<String> then) {
+    List<Map<String, Object>> forms = knownForms(t, a);
+    if (forms.isEmpty()) {
+        setStatus("Choose " + a.f.name + " forms on the character sheet first.");
+        return;
+    }
     JPanel body = new JPanel();
     body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
     body.setOpaque(false);
     body.add(muted(t.label + " keeps its Hit Points, mental scores and proficiencies; the form gives size, Speed, AC, attacks and STR / DEX / CON."));
     body.add(Box.createRigidArea(new Dimension(0, 8)));
     Runnable[] close = new Runnable[1];
-    for (Map<String, Object> n : knownForms(t, a)) {
+    for (Map<String, Object> n : forms) {
         JPanel r = new JPanel(new BorderLayout(6, 0));
         r.setOpaque(false);
         r.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -9134,8 +9654,8 @@ private void chooseForm(Tok t, ClassFeatures.Active a, java.util.function.Consum
 }
 
 // Metamagic: pick one of the options chosen on the sheet; its Sorcery Point cost is spent (apply its effect to the spell)
-private void chooseMetamagic(Tok t, List<ClassFeatures.Active> all, ClassFeatures.Active a) {
-    int left = featureUsesLeft(t, all, a);
+private void chooseMetamagic(Tok t, ClassFeatures.Active a) {
+    int left = Math.max(0, FeatureRuntime.usesLeft(t, a));
     JPanel body = new JPanel();
     body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
     body.setOpaque(false);
@@ -9154,9 +9674,8 @@ private void chooseMetamagic(Tok t, List<ClassFeatures.Active> all, ClassFeature
         b.setEnabled(left >= cost);
         b.addActionListener(e -> {
             close[0].run();
-            spendFeatureUses(t, all, a, cost);
-            t.featureTurn.put(a.key(), turnKey());
-            setStatus(t.label + " uses " + opt + " (" + cost + " Sorcery Point" + (cost == 1 ? "" : "s") + ", " + featureUsesLeft(t, all, a) + " left). "
+            FeatureRuntime.spendUses(t, a, cost);
+            setStatus(t.label + " uses " + opt + " (" + cost + " Sorcery Point" + (cost == 1 ? "" : "s") + ", " + FeatureRuntime.usesLeft(t, a) + " left). "
                     + ClassFeatures.optionInfo(ClassFeatures.C_METAMAGIC, opt));
             persistSoon();
             refreshAll();
@@ -9164,20 +9683,26 @@ private void chooseMetamagic(Tok t, List<ClassFeatures.Active> all, ClassFeature
         body.add(b);
         body.add(Box.createRigidArea(new Dimension(0, 4)));
     }
+    if (ClassFeatures.choices(t.source, a).isEmpty()) body.add(muted("Choose Metamagic options on the character sheet first."));
     close[0] = App.showSheetOverlay(board, a.f.name, body, null);
 }
 
-// Font of Magic: create a spell slot from uses (Bonus Action), or turn a slot into uses (no action)
-private void showFontOfMagic(Tok t, List<ClassFeatures.Active> all, ClassFeatures.Active a, boolean create) {
-    ClassFeatures.Active pool = ClassFeatures.find(all, a.cls, a.f.restorePool);
-    if (pool == null) return;
-    int left = poolLeftByName(t, all, a, a.f.restorePool);
+// Turning a pool into spell slots and back (Modify Resource: Convert Uses to a Spell Slot / Convert a Spell Slot to Uses)
+private void showFontOfMagic(Tok t, ClassFeatures.Active a, FeatureRuntime.Offer o, boolean create, Map<String, Object> e) {
+    List<String> pools = FeatureSchema.sub(e, FeatureSchema.V_CUSTOM_RES);
+    ClassFeatures.Active pool = pools.isEmpty() ? null : FeatureRuntime.poolByName(t, pools.get(0));
+    if (pool == null) {
+        setStatus(a.f.name + ": no pool to convert.");
+        return;
+    }
+    int left = FeatureRuntime.resourceLeft(t, pool.f.name);
     int max = ClassFeatures.maxUses(pool, t.source);
+    slots(t);
     JPanel body = new JPanel();
     body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
     body.setOpaque(false);
-    body.add(muted(create ? "Spend " + pool.f.name + " uses (" + left + " left) to create a spell slot. It lasts until a Long Rest (in Combat, until the fight ends)."
-            : "Expend a spell slot to gain " + pool.f.name + " uses equal to its level (" + left + " of " + max + ")."));
+    body.add(muted(create ? "Spend " + pool.f.name + " (" + left + " left) to create a spell slot. It lasts until a Long Rest (in Combat, until the fight ends)."
+            : "Expend a spell slot to gain " + pool.f.name + " equal to its level (" + left + " of " + max + ")."));
     body.add(Box.createRigidArea(new Dimension(0, 8)));
     Runnable[] close = new Runnable[1];
     JPanel grid = new JPanel(new GridLayout(0, 3, 6, 6));
@@ -9187,27 +9712,15 @@ private void showFontOfMagic(Tok t, List<ClassFeatures.Active> all, ClassFeature
         final int level = lv;
         int cost = create ? ClassFeatures.SLOT_COST[lv] : 0;
         int minLevel = create ? new int[]{0, 2, 3, 5, 7, 9}[lv] : 0;
-        boolean ok = create ? left >= cost && a.clsLevel >= minLevel : t.slots[lv - 1] > 0;
+        boolean ok = create ? left >= cost && a.clsLevel >= minLevel : t.slots[lv - 1] > 0 && left < max;
         String text = create ? "Level " + lv + " slot (" + cost + ")" : "Level " + lv + " (" + t.slots[lv - 1] + ")";
         JButton b = economyButton(text, create ? BONUS_COLOR : App.GOLD,
-                create ? (a.clsLevel < minLevel ? "Needs " + a.cls + " level " + minLevel : cost + " uses") : "+" + lv + " uses");
+                create ? (a.clsLevel < minLevel ? "Needs " + a.cls + " level " + minLevel : cost + " " + pool.f.name) : "+" + lv + " " + pool.f.name);
         b.setEnabled(ok);
-        b.addActionListener(e -> {
+        b.addActionListener(ev -> {
             close[0].run();
-            if (create) {
-                bonusAttackUsed = bonusAttackUsed || ClassFeatures.BONUS.equals(a.f.activation);
-                t.featureUses.put(pool.key(), Math.max(0, left - cost));
-                t.slots[level - 1]++;
-                setStatus(t.label + " creates a level " + level + " spell slot (" + cost + " " + pool.f.name + " uses; " + (left - cost) + " left).");
-            } else {
-                t.slots[level - 1]--;
-                int gained = Math.min(level, Math.max(0, max - left));
-                t.featureUses.put(pool.key(), left + gained);
-                setStatus(t.label + " expends a level " + level + " slot for " + gained + " " + pool.f.name + " uses (" + (left + gained) + " of " + max + ").");
-            }
-            t.featureTurn.put(a.key(), turnKey());
-            persistSoon();
-            refreshAll();
+            o.slotLevel = level;
+            finishUse(o);
         });
         grid.add(b);
     }
@@ -9215,16 +9728,29 @@ private void showFontOfMagic(Tok t, List<ClassFeatures.Active> all, ClassFeature
     close[0] = App.showSheetOverlay(board, a.f.name, body, null);
 }
 
+// Does a class feature effect change how the creature's weapons work (FeatureRuntime.adjustAttacks reads it)?
+private static boolean changesAttacks(CombatSpells.Effect e) {
+    if (!e.feature) return false;
+    for (Map<String, Object> m : e.fx) {
+        if (FeatureSchema.F_WEAPON.equals(m.get("type"))) return true;
+        if (FeatureSchema.F_STAT.equals(m.get("type")) && FeatureSchema.values(m).contains(FeatureSchema.V_REACH)) return true;
+    }
+    return false;
+}
+
 // The class feature that put effect `e` on a creature (looked up on its source character), or null
 private ClassFeatures.Active featureOf(CombatSpells.Effect e) {
     Tok c = byUid(e.caster);
     if (c == null) return null;
+    if (!e.key.isEmpty()) {
+        ClassFeatures.Active a = FeatureRuntime.featureByKey(c, e.key);
+        if (a != null) return a;
+    }
     for (ClassFeatures.Active a : featuresOf(c)) if (a.f.name.equals(e.spell)) return a;
     return null;
 }
 
-// Dice from class features a creature can add to a failed roll: inspiration-style effects on it, and (checks only)
-// its "When you fail an ability check" features with uses left (Tactical Mind)
+// Older saves: an inspiration-style die stored on the effect itself (before FeatureRuntime kept schema entries)
 private CombatSpells.Effect inspirationOn(Tok t) {
     for (CombatSpells.Effect e : t.effects) if (e.feature && e.inspDie > 0) return e;
     return null;
@@ -10327,7 +10853,7 @@ private class Board extends JComponent {
             ghostX = ghostY = -1;
         } else if (wasClick) {
             if (SwingUtilities.isLeftMouseButton(e)) click(fx(e.getX()), fy(e.getY()));
-            else if (placing != null || moveMode || targeting != null || spellTargeting != null) cancelModes(); // right-click stops placing / moving / targeting
+            else if (placing != null || moveMode || targeting != null || spellTargeting != null || teleporting != null) cancelModes(); // right-click stops placing / moving / targeting
         }
         dragTok = null;
         dragging = panning = false;
@@ -10337,6 +10863,19 @@ private class Board extends JComponent {
     private void click(double x, double y) {
         if (animating) return; // wait for the slide (and any opportunity attack) to finish
         int cx = (int) Math.floor(x), cy = (int) Math.floor(y);
+        if (teleporting != null) { // a class feature's teleport: the picked square
+            Tok tp = teleporting;
+            if (inMap(cx, cy) && teleportOk(tp, cx, cy)) {
+                tp.x = cx;
+                tp.y = cy;
+                teleporting = null;
+                setStatus(tp.label + " teleports.");
+                persistSoon();
+                refreshAll();
+                flushPrompts();
+            } else setStatus("Pick a highlighted square within " + teleportFt + " ft. of " + tp.label + ", or Esc to stay.");
+            return;
+        }
         if (placing != null) {
             if (inMap(cx, cy)) placeAt(cx, cy);
             return;
@@ -10521,6 +11060,9 @@ private class Board extends JComponent {
         // ghosts: drag target, placement preview, move preview
         if (targeting != null && active != null) paintTargets(g);
         if (spellTargeting != null) paintSpellTargeting(g);
+        if (teleporting != null) {
+            for (int ty = 0; ty < model.height; ty++) for (int tx = 0; tx < model.width; tx++) if (teleportOk(teleporting, tx, ty)) paintFootprint(g, tx, ty, teleporting.size, true);
+        }
 
         if (dragging && dragTok != null && ghostX >= 0) {
             boolean ok = fits(dragTok, dragTok.size, ghostX, ghostY, false);

@@ -529,9 +529,16 @@ static final class Effect {
     int meleeDmg, dcBonus, inspDie, inspCount; // + damage on Strength attacks; spell save DC; a die to add to a failed D20 Test
     String form = "";       // Wild Shape: the NPC id of the creature form it has assumed (CustomAssets.find(NPCS, form))
     List<String> resist = new ArrayList<>(), advSaves = new ArrayList<>();
+    // FeatureRuntime: the feature's schema effect entries this effect carries (read as always-on modifiers while it lasts),
+    // the feature key ("Class:Feature"), its class level, a mark ID, the end condition, the event counters it started at,
+    // and a count of turn ends (any creature's) it lasts for ("Until End of Turn" used on someone else's turn)
+    List<Map<String, Object>> fx = new ArrayList<>(), ends = new ArrayList<>();
+    String key = "";
+    int lv = 1, mark, anyEnds = -1;
+    Map<String, Integer> base = new LinkedHashMap<>();
 
     boolean lasting() {
-        return casterStarts < 0 && casterEnds < 0 && ownStarts < 0 && ownEnds < 0;
+        return casterStarts < 0 && casterEnds < 0 && ownStarts < 0 && ownEnds < 0 && anyEnds < 0;
     }
 
     void copyTemplate(Def d) {
@@ -611,6 +618,13 @@ static final class Effect {
             }
             if (!resist.isEmpty()) f.put("resist", new ArrayList<Object>(resist));
             if (!advSaves.isEmpty()) f.put("advSaves", new ArrayList<Object>(advSaves));
+            if (!fx.isEmpty()) f.put("fx", new ArrayList<Object>(fx));
+            if (!ends.isEmpty()) f.put("ends", new ArrayList<Object>(ends));
+            if (!key.isEmpty()) f.put("key", key);
+            if (lv != 1) f.put("lv", lv);
+            if (mark != 0) f.put("mark", mark);
+            if (anyEnds >= 0) f.put("anyEnds", anyEnds);
+            if (!base.isEmpty()) f.put("base", new LinkedHashMap<String, Object>(base));
             m.put("feature", f);
         }
         return m;
@@ -673,6 +687,13 @@ static final class Effect {
             e.inspCount = CustomAssets.intVal(f, "inspCount", 1);
             e.resist = CustomAssets.list(f, "resist");
             e.advSaves = CustomAssets.list(f, "advSaves");
+            e.fx = FeatureSchema.entries(f, "fx");
+            e.ends = FeatureSchema.entries(f, "ends");
+            e.key = CustomAssets.str(f, "key");
+            e.lv = CustomAssets.intVal(f, "lv", 1);
+            e.mark = CustomAssets.intVal(f, "mark", 0);
+            e.anyEnds = CustomAssets.intVal(f, "anyEnds", -1);
+            e.base = CombatPanel.intMap(f.get("base"));
         }
         return e;
     }

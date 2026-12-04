@@ -6,7 +6,8 @@ import java.util.List;
 //
 //   name, description, level, kind
 //   uses        : {limited, max: Amount, cost, pool ("" = its own uses, else a Class Resource or another feature's name),
-//                  spendAny (the player picks how many to spend), replenish: [{when: [REPLENISH...], subNums: {"Every N Rounds": n},
+//                  spendAny (the player picks how many to spend), oncePerTurn (at most once a turn on top of its uses), keepOnFail (spent only if the
+//                  roll it was added to then succeeds), replenish: [{when: [REPLENISH...], subNums: {"Every N Rounds": n},
 //                  amount: Amount (absent = all)}]}
 //   duration    : {type (DURATIONS), concentration, endsEarly, endCondition: [condition items]}
 //   activations : [entry]   (ACTIVATIONS; several may be listed)
@@ -20,12 +21,19 @@ import java.util.List;
 //      An empty list means "all" when the rules read it; the editor shows "Select at least one." in red.
 //   A  economy (ECONOMY)            L  timing (TIMINGS)
 //   B  who: {values: [actors], subs {"Any Creature": [NPC names]}, subNums {"Marked Creature": id, "Area of Effect": ft}}
+//      (conditions and effects also have "Actor": the creature doing the event, e.g. you or an ally who failed a save;
+//       "Aimed At": the creature the event is aimed at, e.g. the ally an enemy attacks)
 //   C  cmp (CMPS), percent (HP Value only)          N  number (activations / conditions) or amount / dice (effects)
 //   T  targeting: {mode (TARGET_MODES), saves: [abilities], half, max, range (ft), dc ("Spell DC" or an ability)}
 //   D  duration (EFFECT_DURATIONS; "Same as Feature" = the feature's Duration row)
 //   O  economy, optional (OPTIONAL_COSTS; absent = no cost)
 //   P  prior: [condition items], interruptedBy: [condition items]   (Preceded By: two nested conditions of their own)
-// plus a few type extras: outcome (checks / saves), against (Modify Roll: rolls made against the affected creature),
+//   R  at: {values: [actors]}   (activations: who the attack / damage / spell is aimed at; absent = anyone)
+//   W  when: [condition items]  (effects: "Only when", the effect's own condition on top of the feature's)
+//   targeting.dc "Fixed" reads dcValue (+ dcPerUse for each use since the pool last refilled)
+//   targeting.onSave: "Fails" (default) / "Succeeds" / "Either": when a save-gated effect lands; targeting.repeat: the creature repeats the
+//   save at the end of each of its turns, ending the effect on a success
+// plus a few type extras: outcome (checks / saves / Roll to Hit: Success = a hit), against (Modify Roll: rolls made against the affected creature),
 // applies (Modify Roll with a number or dice: APPLIES; see heldForFailure), shield (Modify AC: a Shield still allowed
 // with the base formula), cost (Remove Condition: uses spent per removal), extra (Modify Resource: {"Target Resource": [...]}).
 //
@@ -58,8 +66,8 @@ static final String[] TIMING_HELP = {"before any choice is made", "before the nu
 static final String E_ACTION = "Action", E_BONUS = "Bonus Action", E_REACTION = "Reaction", E_NONE = "No Action", E_OUTSIDE = "Outside Combat";
 static final String[] ECONOMY = {E_ACTION, E_BONUS, E_REACTION, E_NONE, E_OUTSIDE};
 static final String[] ACT_ACTORS = {"Self", "Any Ally", "Any Enemy", "[X:assetCreatures]Any Creature", "[N]Marked Creature"};
-static final String[] COND_ACTORS = {"Self", "Target", "Any Ally", "Any Enemy", "[X:assetCreatures]Any Creature", "[N]Marked Creature"};
-static final String[] EFFECT_ACTORS = {"Self", "Target", "Any Ally", "Any Enemy", "[X:assetCreatures]Any Creature", "[N]Marked Creature", "[N]Area of Effect"};
+static final String[] COND_ACTORS = {"Self", "Target", "Actor", "Aimed At", "Any Ally", "Any Enemy", "[X:assetCreatures]Any Creature", "[N]Marked Creature"};
+static final String[] EFFECT_ACTORS = {"Self", "Target", "Actor", "Aimed At", "Any Ally", "Any Enemy", "[X:assetCreatures]Any Creature", "[N]Marked Creature", "[N]Area of Effect"};
 static final String E_NO_COST = "None";
 static final String[] OPTIONAL_COSTS = {E_NO_COST, E_ACTION, E_BONUS, E_REACTION};
 // when a Modify Roll number or die counts
@@ -70,7 +78,8 @@ static final String[] OUTCOMES = {"Any result", "Success", "Failure"};
 static final String M_AUTO = "Automatic / No Save", M_ATTACK = "Attack Roll", M_SAVE = "Saving Throw vs Spell DC";
 static final String[] TARGET_MODES = {M_AUTO, M_ATTACK, M_SAVE};
 static final String DC_SPELL = "Spell DC";
-static final String[] DC_ABILITIES = {DC_SPELL, "STR", "DEX", "CON", "INT", "WIS", "CHA"};
+// "Fixed": targeting.dcValue (+ dcPerUse for every use since the feature's pool last refilled: Relentless Rage)
+static final String[] DC_ABILITIES = {DC_SPELL, "STR", "DEX", "CON", "INT", "WIS", "CHA", "Fixed"};
 
 static final String D_INSTANT = "Instantaneous", D_TURN = "Until End of Turn", D_START = "Until Start of Next Turn", D_END_NEXT = "Until End of Next Turn",
         D_MIN = "1 Minute", D_10MIN = "10 Minutes", D_HOUR = "1 Hour", D_8H = "8 Hours", D_24H = "24 Hours", D_SHORT = "Until Short Rest",
@@ -79,8 +88,10 @@ static final String[] DURATIONS = {D_INSTANT, D_TURN, D_START, D_END_NEXT, D_MIN
 static final String[] EFFECT_DURATIONS = {D_SAME, D_INSTANT, D_TURN, D_START, D_END_NEXT, D_MIN, D_10MIN, D_HOUR, D_8H, D_SHORT, D_LONG, D_PERM, D_CONC, D_EARLY};
 
 static final String RP_SHORT = "Short Rest", RP_LONG = "Long Rest", RP_TURN_START = "Start of Your Turn", RP_TURN_END = "End of Your Turn",
-        RP_INIT = "Initiative Roll", RP_COMBAT_END = "Combat End", RP_DAWN = "Dawn", RP_ROUNDS = "Every N Rounds";
-static final String[] REPLENISH = {RP_SHORT, RP_LONG, RP_TURN_START, RP_TURN_END, RP_INIT, RP_COMBAT_END, RP_DAWN, "[N]" + RP_ROUNDS};
+        RP_INIT = "Initiative Roll", RP_COMBAT_END = "Combat End", RP_DAWN = "Dawn", RP_ROUNDS = "Every N Rounds",
+        RP_EACH_TURN = "Start of Each Turn", RP_SIGNAL = "Signal ID Received";
+static final String[] REPLENISH = {RP_SHORT, RP_LONG, RP_TURN_START, RP_EACH_TURN, RP_TURN_END, RP_INIT, RP_COMBAT_END, RP_DAWN, "[N]" + RP_ROUNDS,
+        "[N]" + RP_SIGNAL};
 static final String[] OPS = {"AND", "OR", "NOT", "(", ")"};
 
 // ===============================================================
@@ -127,7 +138,8 @@ static final String C_HAS = "Has Condition", C_EQUIP = "Equipped / Wielding", C_
         C_HP = "HP Value", C_RES = "Resource Value", C_LEVEL = "Level", C_TYPE = "Creature Type", C_SIZE = "Creature Size",
         C_DAMAGE = "Damage Type", C_ATTACK = "Attack / Spell Type", C_COVER = "Cover", C_LIGHT = "Lighting", C_VIS = "Visibility",
         C_MOVE = "Movement / Position", C_DIST = "Distance", C_ADV = "Advantage / Disadvantage", C_ENV = "Environment / Terrain",
-        C_ROLL = "Roll", C_ACTIONS = "Actions Taken This Turn", C_EVENT = "Event Since Your Last Turn", C_PRECEDED = "Preceded By";
+        C_ROLL = "Roll", C_ACTIONS = "Actions Taken This Turn", C_EVENT = "Event Since Your Last Turn", C_PRECEDED = "Preceded By",
+        C_EFFECT = "Under Effect", C_IS = "Is Creature", C_TURN = "Turn / Round";
 
 static final String F_DAMAGE = "Deal Damage", F_HEAL = "Heal / Temp HP", F_APPLY = "Apply Condition", F_REMOVE = "Remove Condition",
         F_IMMUNE = "Condition Immunity", F_AFFINITY = "Damage Affinity", F_ROLL = "Modify Roll / DC", F_STAT = "Modify Ability / Stat",
@@ -152,38 +164,60 @@ static final String V_DMG_TYPE = "Damage Type", V_SAME_DAMAGE = "Same as Weapon 
         V_NO_ARMOR = "No Armor (Unarmored)", V_SHIELD = "Shield", V_HEAVY = "Heavy Armor", V_FINESSE = "Finesse Weapon", V_RANGED = "Ranged Weapon",
         V_MELEE_ATTACK = "Melee Weapon Attack", V_HAS_ADV = "Has Advantage", V_TOOK_DAMAGE = "Took Damage", V_ATTACKED = "Attacked an Enemy",
         V_FORCED_SAVE = "Forced an Enemy to Save", V_EXTENDED = "Used a Bonus Action to Extend",
-        V_STRAIGHT = "Moved in a Straight Line", V_MOVEMENT = "Movement";
+        V_STRAIGHT = "Moved in a Straight Line", V_MOVEMENT = "Movement",
+        // added with the combat runtime (FeatureRuntime)
+        V_UNARMED_STRIKE = "Unarmed Strike", V_FREE_MOVE = "Move Without Provoking", V_NO_ADV = "Cancel Advantage",
+        V_FORCE_HIT = "Turn a Miss Into a Hit", V_REFILL_TO = "Refill Up To", V_STAY_UP = "Drop to HP Instead of 0",
+        V_REROLL = "Reroll Die", V_REROLL_ADV = "Reroll With Advantage", V_MIN_DIE = "Treat Die Roll as Minimum Value (e.g., Reliable Talent)",
+        V_SET_DIE = "Replace Roll With Stored / Fixed Value", V_SCORE_MIN = "Use Ability Score as Minimum Total",
+        V_NEGATE = "Negate / Cancel Triggering Action or Spell", V_HALVE = "Halve Incoming Damage", V_REDUCE = "Reduce Incoming Damage",
+        V_NO_MOVE = "Prevent Movement (Speed = 0)", V_NO_HEAL = "Prevent Healing", V_SUPPRESS = "Suppress Condition",
+        V_HP_DAMAGE = "Damage Taken", V_HP_HEALED = "Healing Received", V_WEAPON_ATTACK = "Weapon Attack", V_OPPORTUNITY = "Opportunity Attack",
+        V_USES_ABILITY = "Attack Using Ability", V_SPELL_ATTACK_TYPE = "Spell Attack", V_AT_FEATURE = "Feature", V_AT_SPELL = "Spell",
+        V_AT_MARK = "Mark ID", V_BY_YOU = "Applied by You", V_IS_YOU = "You", V_IS_ALLY = "Your Ally", V_IS_ENEMY = "Your Enemy",
+        V_THEIR_TURN = "Their Turn", V_FIRST_ROUND = "First Round of Combat", V_NOT_ACTED = "Hasn't Taken a Turn Yet",
+        V_ADD_MOD_DMG = "Add Ability Mod to Damage", V_AUTO_SAVE = "Allies Auto-Succeed Save", V_SPELL_DMG_TYPE = "Change Spell Damage Type",
+        V_OVERRIDE_STAT = "Override Attack/Damage Stat", V_DMG_TYPE_WEAPON = "Change Damage Type", V_MAGICAL = "Count as Magical",
+        V_CAST_FREE = "Cast Without Slot", V_CAST_WILL = "Cast At Will", V_ASSET_SPELL = "Asset Spell", V_BLINDSIGHT = "Blindsight",
+        V_TRUESIGHT = "Truesight", V_TREMOR = "Tremorsense", V_FLY = "Flying Speed", V_SWIM = "Swimming Speed", V_CLIMB = "Climbing Speed",
+        V_BURROW = "Burrowing Speed", V_REACH = "Reach", V_SCORE = "Ability Score", V_ASSIGN_MARK = "Assign Mark ID", V_CLEAR_MARK = "Clear Mark ID",
+        V_PUSH = "Push Away", V_PULL = "Pull Toward", V_MOVE_ANY = "Move Any Direction", V_TELEPORT = "Teleport";
+static final String DC_FIXED = "Fixed";
 
 static {
     String[] none = new String[0];
     act(A_PASSIVE, "", none, "Always on while the character has the feature.");
     act(A_ACTIVE, "A", none, "Used on purpose, costing an Action, a Bonus Action or a Reaction (or nothing, or outside combat).");
-    act(A_TURN_START, "B", none, "At the start of a turn of whoever you pick.");
-    act(A_TURN_END, "B", none, "At the end of a turn of whoever you pick.");
-    act(A_DAMAGE, "LB", none, "When a damage roll is made. Combat offers it on your weapon hits.");
-    act(A_HIT, "LOB", none, "When an attack roll is made (\"After\" = when it hits). Combat offers it on your weapon hits. "
-            + "One with a cost is recorded, but Combat doesn't run it yet.");
-    act(A_SKILL, "XB", GameData.ALL_SKILLS, "When a skill check is made.");
-    act(A_CHECK, "XB", ABILITY_NAMES, "When an ability check is made.");
-    act(A_INIT, "LB", none, "When Initiative is rolled.");
+    // B = who does it (the attacker, the roller, the creature whose turn it is), R = who it's aimed at (the attack's target),
+    // O = an optional cost (a Reaction makes it a reaction). A trigger with a cost or rest-limited uses is offered; one with
+    // no cost and no uses (or uses that refill every turn) applies on its own.
+    act(A_TURN_START, "BO", none, "At the start of a turn of whoever you pick.");
+    act(A_TURN_END, "BO", none, "At the end of a turn of whoever you pick.");
+    act(A_DAMAGE, "LBRO", none, "When a damage roll is made (B = who rolls it, Aimed at = who takes it).");
+    act(A_HIT, "LBRO", none, "When an attack roll is made. \"Start of\" = before the d20 is rolled, \"End of\" = after it's rolled but "
+            + "before the hit is decided (add to it, change AC), \"After\" = once it hits or misses (Result; no Result = a hit).");
+    act(A_SKILL, "XBO", GameData.ALL_SKILLS, "When a skill check is made.");
+    act(A_CHECK, "XBO", ABILITY_NAMES, "When an ability check is made.");
+    act(A_INIT, "LBO", none, "When Initiative is rolled.");
     act(A_SPECIFIC, "NLB", none, "At the start of one numbered turn (turn N of the combat).");
-    act(A_GAINED, "XB", CONDITIONS, "When a condition is gained.");
-    act(A_LOST, "XB", CONDITIONS, "When a condition ends.");
+    act(A_GAINED, "XBO", CONDITIONS, "When a condition is gained.");
+    act(A_LOST, "XBO", CONDITIONS, "When a condition ends.");
     act(A_ROUND, "NL", none, "On round N of combat.");
-    act(A_SIGNAL, "NB", none, "When another feature emits this signal ID (Emit Signal ID effect).");
-    act(A_SAVE, "XLB", ABILITY_NAMES, "When a saving throw is made.");
-    act(A_DIES, "BX", CREATURE_TYPES, "When a creature of these types dies.");
-    act(A_CAST, "LB", none, "When a spell is cast.");
-    act(A_REST, "XB", new String[]{"Short Rest", "Long Rest"}, "When a rest ends.");
-    act(A_MOVE, "LB", none, "When a creature moves.");
-    act(A_PROXIMITY, "NXLB", new String[]{"Enter", "Exit"}, "When a creature comes within (or leaves) N feet.");
+    act(A_SIGNAL, "NBO", none, "When another feature emits this signal ID (Emit Signal ID effect).");
+    act(A_SAVE, "XLBO", ABILITY_NAMES, "When a saving throw is made (\"After\" = once it succeeds or fails; pick the Result).");
+    act(A_DIES, "BXO", CREATURE_TYPES, "When a creature of these types drops to 0 Hit Points (B = the creature that drops).");
+    act(A_CAST, "LBRO", none, "When a spell is cast.");
+    act(A_REST, "XB", new String[]{"Short Rest", "Long Rest"}, "When a rest ends (the sheet's Short / Long Rest buttons run it).");
+    act(A_MOVE, "LBO", none, "When a creature moves.");
+    act(A_PROXIMITY, "NXLBO", new String[]{"Enter", "Exit"}, "When a creature comes within (or leaves) N feet of you.");
     act(A_RES_CHANGE, "XLN", RESOURCES, "When a resource goes up or down (by N or more).");
     act(A_RES_VALUE, "XLN", RESOURCES, "When a resource reaches N.");
-    act(A_HP_CHANGE, "LNBX", new String[]{"Temporary", "Normal"}, "When Hit Points change (by N or more).");
-    act(A_HP_VALUE, "LNBX", new String[]{"Temporary", "Normal", "Max"}, "When Hit Points reach N.");
+    act(A_HP_CHANGE, "LNBXO", new String[]{"Temporary", "Normal", V_HP_DAMAGE, V_HP_HEALED}, "When Hit Points change (by N or more). "
+            + "\"Start of\" = before damage lands (reduce it), \"After\" = once it has. B = whose Hit Points change.");
+    act(A_HP_VALUE, "LNBXO", new String[]{"Temporary", "Normal", "Max"}, "When Hit Points reach N (\"Start of\" = before, so it can be prevented).");
     act(A_COMBAT_END, "", none, "When combat ends.");
 
-    cond(C_HAS, "XB", CONDITIONS, "The creature has one of these conditions.");
+    cond(C_HAS, "XB", withExtra(CONDITIONS, "[X:assetSpells]Concentrating On"), "The creature has one of these conditions (or is concentrating on one of these spells).");
     cond(C_EQUIP, "XB", new String[]{V_NO_ARMOR, "Light Armor", "Medium Armor", V_HEAVY, V_SHIELD, "Simple Weapon", "Martial Weapon",
             "Melee Weapon", V_RANGED, V_FINESSE, "Heavy Weapon", "Light Weapon", "Two-Handed Weapon", "Versatile Weapon", "Thrown Weapon",
             "Unarmed", "Spellcasting Focus", "[X:assetItems]Asset Item"}, "What the creature wears or holds.");
@@ -197,7 +231,9 @@ static {
     cond(C_SIZE, "XB", SIZES, "The creature is one of these sizes.");
     cond(C_DAMAGE, "X", DAMAGE_TYPES, "The damage involved is one of these types.");
     cond(C_ATTACK, "X", new String[]{V_MELEE_ATTACK, "Ranged Weapon Attack", "Melee Spell Attack", "Ranged Spell Attack", "Unarmed Strike",
-            "Saving Throw Spell", "Cantrip", "[N]Leveled Spell"}, "The attack or spell is one of these.");
+            "Saving Throw Spell", "Cantrip", "[N]Leveled Spell", V_WEAPON_ATTACK, V_OPPORTUNITY, V_SPELL_ATTACK_TYPE, "[X:abilities]" + V_USES_ABILITY,
+            "[X:assetSpells]Specific Spell"},
+            "The attack or spell is one of these (Unarmed Strike counts as a melee weapon attack too).");
     cond(C_COVER, "XB", new String[]{"No Cover", "Half Cover", "Three-Quarters Cover", "Total Cover"}, "The creature's cover.");
     cond(C_LIGHT, "XB", new String[]{"Bright Light", "Dim Light", "Darkness", "Magical Darkness"}, "The light the creature is in.");
     cond(C_VIS, "XB", new String[]{"Clear / Unobscured", "Lightly Obscured", "Heavily Obscured", "Hidden / Unseen", "Has Line of Sight"}, "What can be seen.");
@@ -206,51 +242,69 @@ static {
     cond(C_DIST, "NCB", null, "Distance in feet between two creatures (pick both).");
     cond(C_ADV, "XB", new String[]{V_HAS_ADV, "Has Disadvantage", "Neither (Normal Roll)"}, "The roll's Advantage state.");
     cond(C_ENV, "X", new String[]{"Difficult Terrain", "Underwater", "Arctic", "Coast", "Desert", "Forest", "Grassland", "Mountain", "Swamp", "Underdark"}, "Where it happens.");
-    cond(C_ROLL, "XCNB", new String[]{"[X:dice]Specific Dice Roll", "Total"}, "Compare a die or the roll's total.");
+    cond(C_ROLL, "XCNB", new String[]{"[X:dice]Specific Dice Roll", "Total", "Roll Succeeded", "Roll Failed", "Half Damage on Success"},
+            "Compare a die or the roll's total, or check how the roll went (Half Damage on Success: a save that halves damage when it succeeds).");
     cond(C_ACTIONS, "BX", new String[]{V_ATTACK_ACTION, "Dash", "Disengage", "Dodge", "Magic", "[CN]" + V_MOVEMENT}, "What the creature did this turn.");
     cond(C_EVENT, "XB", new String[]{V_ATTACKED, V_FORCED_SAVE, V_TOOK_DAMAGE, V_EXTENDED, "Cast a Spell"},
             "What happened since the creature's last turn (Rage keeps going only if one of these did).");
     cond(C_PRECEDED, "P", null, "Something happened first (Prior Condition) and nothing broke the chain in between (Unless Interrupted By).");
+    cond(C_EFFECT, "XB", new String[]{"[X:features]" + V_AT_FEATURE, "[X:assetSpells]" + V_AT_SPELL, "[N]" + V_AT_MARK, V_BY_YOU},
+            "The creature is under a feature's lasting effect (\"while raging\"), a spell, or carries a mark. Applied by You: only yours count.");
+    cond(C_IS, "XB", new String[]{V_IS_YOU, V_IS_ALLY, V_IS_ENEMY}, "Who the checked creature is, seen from you (Target is you, an ally, an enemy).");
+    cond(C_TURN, "XB", new String[]{V_THEIR_TURN, V_FIRST_ROUND, V_NOT_ACTED}, "Whose turn it is, the first round of combat, or a creature that hasn't acted yet.");
 
-    fx(F_DAMAGE, "BTDXN", new String[]{"[X:damageTypes]" + V_DMG_TYPE, V_SAME_DAMAGE}, "Deals damage. With two or more damage types the player picks one when using it.");
-    fx(F_HEAL, "BTDXN", new String[]{V_NORMAL_HP, V_TEMP_HP, V_MAX_HP}, "Restores Hit Points, gives Temporary Hit Points or raises the maximum.");
-    fx(F_APPLY, "BTDX", CONDITIONS, "Gives a condition.");
-    fx(F_REMOVE, "BTX", CONDITIONS, "Ends a condition.");
-    fx(F_IMMUNE, "BTDX", CONDITIONS, "Can't be given these conditions.");
-    fx(F_AFFINITY, "BTDX", new String[]{V_RESIST, "Immunity", "Vulnerability", "[X:damageTypes]" + V_DMG_TYPE}, "Resistance, immunity or vulnerability to damage types.");
-    fx(F_ROLL, "BTDXN", new String[]{"[X:abilities]" + V_ATTACK, "[X:abilities]" + V_DAMAGE, "[X:skills]" + V_SKILL, "[X:abilities]" + V_CHECK,
-            "[X:abilities]" + V_SAVE, V_INIT, V_DC, V_CONC, V_ADV, V_DIS, V_CRIT, V_SPELL_ATTACK, V_JACK},
+    // W on every effect: "Only when" (its own condition, read with the same roles as the feature's condition)
+    fx(F_DAMAGE, "BTDXNW", new String[]{"[X:damageTypes]" + V_DMG_TYPE, V_SAME_DAMAGE}, "Deals damage. With two or more damage types the player picks one when using it. "
+            + "On a hit trigger the dice join the attack's damage (doubled on a Critical Hit).");
+    fx(F_HEAL, "BTDXNW", new String[]{V_NORMAL_HP, V_TEMP_HP, V_MAX_HP}, "Restores Hit Points, gives Temporary Hit Points or raises the maximum.");
+    fx(F_APPLY, "BTDXW", CONDITIONS, "Gives a condition.");
+    fx(F_REMOVE, "BTXW", withExtra(CONDITIONS, "[X:features]Feature Effect"), "Ends a condition (or a feature's lasting effect on the creature).");
+    fx(F_IMMUNE, "BTDXW", CONDITIONS, "Can't be given these conditions (and loses them if it has them).");
+    fx(F_AFFINITY, "BTDXW", new String[]{V_RESIST, "Immunity", "Vulnerability", "[X:damageTypes]" + V_DMG_TYPE}, "Resistance, immunity or vulnerability to damage types.");
+    fx(F_ROLL, "BTDXNW", new String[]{"[X:abilities]" + V_ATTACK, "[X:abilities]" + V_DAMAGE, "[X:skills]" + V_SKILL, "[X:abilities]" + V_CHECK,
+            "[X:abilities]" + V_SAVE, V_INIT, V_DC, V_CONC, "Death Saving Throw", "Healing Roll", V_ADV, V_DIS, V_CRIT, V_SPELL_ATTACK, V_JACK, V_NO_ADV, "Cancel Disadvantage", V_FORCE_HIT,
+            "Maximize Dice", "Only With Proficiency"},
             "Adds to rolls or a save DC, or gives Advantage / Disadvantage. A number or dice counts on the roll itself, or is held "
-            + "until a roll fails (Bardic Inspiration).");
-    fx(F_STAT, "BTDXN", new String[]{"[X:abilities]Ability Score", "Reach", "Carrying Capacity"}, "Changes an ability score or a stat.");
-    fx(F_AC, "BTDXN", new String[]{V_FLAT_AC, "[X:abilities]" + V_BASE_AC, V_MIN_AC}, "Changes Armor Class. The base formula is 10 + the picked modifiers.");
-    fx(F_SPEED, "BTDXN", new String[]{V_WALK, "Flying Speed", "Swimming Speed", "Climbing Speed", "Burrowing Speed"}, "Changes Speed.");
-    fx(F_PROF, "BTDX", new String[]{"Light Armor", "Medium Armor", "Heavy Armor", "Shields", "Simple Weapons", "Martial Weapons",
+            + "until a roll fails (Bardic Inspiration). On a trigger it changes the triggering roll. Cancel Advantage: the roll can't have Advantage.");
+    fx(F_STAT, "BTDXNW", new String[]{"[X:abilities]" + V_SCORE, V_REACH, "Carrying Capacity"}, "Changes an ability score or a stat (Reach: added to melee reach).");
+    fx(F_AC, "BTDXNW", new String[]{V_FLAT_AC, "[X:abilities]" + V_BASE_AC, V_MIN_AC}, "Changes Armor Class. The base formula is 10 + the picked modifiers.");
+    fx(F_SPEED, "BTDXNW", new String[]{V_WALK, V_FLY, V_SWIM, V_CLIMB, V_BURROW, "Halve Speed"}, "Changes Speed (a Fly / Swim / Climb Speed: the number, or the creature's Speed if none).");
+    fx(F_PROF, "BTDXW", new String[]{"Light Armor", "Medium Armor", "Heavy Armor", "Shields", "Simple Weapons", "Martial Weapons",
             "[X:skills]" + V_SKILL_PROF, "[X:skills]" + V_EXPERTISE, "[X:assetTools]" + V_TOOL, "[X:abilities]" + V_SAVE_PROF, V_MASTERY},
             "Gives proficiencies or Expertise. Weapon Mastery uses the number as the count of mastery weapons.");
-    fx(F_SENSE, "BTDXN", new String[]{V_DARKVISION, "Blindsight", "Tremorsense", "Truesight"}, "Gives a sense; the number is its range in feet.");
-    fx(F_LANGUAGE, "BTDX", LANGUAGES, "Gives languages.");
-    EFFECTS.put(F_RESOURCE, new Type(F_RESOURCE, "BTXN", new String[]{V_SPEND, V_RESTORE, V_RAISE, V_TO_SLOT, V_FROM_SLOT},
-            "Spends, restores or raises a resource (Class Resources, a feature's uses, spell slots).", V_TARGET_RES,
+    fx(F_SENSE, "BTDXNW", new String[]{V_DARKVISION, V_BLINDSIGHT, V_TREMOR, V_TRUESIGHT}, "Gives a sense; the number is its range in feet.");
+    fx(F_LANGUAGE, "BTDXW", LANGUAGES, "Gives languages.");
+    EFFECTS.put(F_RESOURCE, new Type(F_RESOURCE, "BTXNW", new String[]{V_SPEND, V_RESTORE, V_RAISE, V_TO_SLOT, V_FROM_SLOT, V_REFILL_TO},
+            "Spends, restores or raises a resource (Class Resources, a feature's uses, spell slots). Refill Up To: back up to the number.", V_TARGET_RES,
             new String[]{V_SLOTS, V_PACT, "[X:resources]" + V_CUSTOM_RES}));
-    fx(F_ACTION, "BTDXN", new String[]{V_EXTRA_ATTACK, V_EXTRA_ACTION, "Additional Bonus Action", "Additional Reaction", V_ATTACK_ACTION,
+    fx(F_ACTION, "BTDXNW", new String[]{V_EXTRA_ATTACK, V_EXTRA_ACTION, "Additional Bonus Action", "Additional Reaction", V_ATTACK_ACTION, V_UNARMED_STRIKE,
             "Cast a Spell", "Dash", "Disengage", "Dodge", "Help", "Hide", "Ready", "Search", "Use an Object"},
-            "Extra Attack (the number = attacks per Attack action), an extra action, or actions it lets you take (on a passive feature: as a Bonus Action).");
-    fx(F_MOVE, "BTXN", new String[]{"Push Away", "Pull Toward", "Move Any Direction", "Teleport"}, "Moves a creature; the number is the distance in feet.");
-    fx(F_SHAPE, "BTDX", new String[]{"[X:assetCreatures]Asset Creature"}, "Turns the creature into one of these forms (or the forms its Creature form choice allows).");
-    fx(F_SUMMON, "BTDXN", new String[]{"[X:assetCreatures]Asset Creature"}, "Summons creatures; the number is how many.");
-    fx(F_SPELL, "BTDX", new String[]{"Add to Known/Prepared Spells", "Cast Without Slot", "Cast At Will", "[X:assetSpells]Asset Spell",
-            "[X:assetLists]Asset List", V_CANTRIPS}, "Gives spells or free casts. Extra Cantrips Known uses the number.");
-    fx(F_WEAPON, "BTDXN", new String[]{"[X:abilities]Override Attack/Damage Stat", V_DIE, "[X:damageTypes]Change Damage Type", "Count as Magical"},
-            "Changes how weapons or Unarmed Strikes work. The damage die uses the number as its size (Martial Arts).");
-    fx(F_META, "BTDX", new String[]{"Ignore V/S/M Components", "Double Range", "Double Duration", "[X:damageTypes]Change Spell Damage Type",
-            "Allies Auto-Succeed Save", "[X:abilities]Add Ability Mod to Damage"}, "Changes how spells are cast.");
-    fx(F_MARK, "BTDXN", new String[]{"Assign Mark ID", "Clear Mark ID"}, "Marks a creature with an ID (the number) that conditions and activations can check.");
-    fx(F_PREVENT, "BTDXN", new String[]{"Negate / Cancel Triggering Action or Spell", "Halve Incoming Damage", "Reduce Incoming Damage",
-            "Prevent Movement (Speed = 0)", "Prevent Healing", "Suppress Condition", V_NO_SPELLS}, "Stops or reduces something. Reduce uses the number.");
-    fx(F_SIGNAL, "BTDN", null, "Sends a signal ID that Signal ID Received activations listen for.");
-    fx(F_REROLL, "BTDX", new String[]{"Reroll Die", "Treat Die Roll as Minimum Value (e.g., Reliable Talent)", "Replace Roll With Stored / Fixed Value"},
-            "Rerolls or fixes a die.");
+            "Extra Attack (the number = attacks per Attack action), an extra action, attacks (Attack: weapon attacks, Unarmed Strike: strikes; "
+            + "the number = how many), or actions it lets you take (on a passive feature: as a Bonus Action).");
+    fx(F_MOVE, "BTXNW", new String[]{V_PUSH, V_PULL, V_MOVE_ANY, V_TELEPORT, V_FREE_MOVE, "Extra Movement"}, "Moves a creature; the number is the distance in feet "
+            + "(Move Without Provoking: extra movement this turn that doesn't provoke Opportunity Attacks; Extra Movement: extra movement that does).");
+    fx(F_SHAPE, "BTDXW", new String[]{"[X:assetCreatures]Asset Creature"}, "Turns the creature into one of these forms (or the forms its Creature form choice allows).");
+    fx(F_SUMMON, "BTDXNW", new String[]{"[X:assetCreatures]Asset Creature"}, "Summons creatures; the number is how many.");
+    fx(F_SPELL, "BTDXW", new String[]{"Add to Known/Prepared Spells", V_CAST_FREE, V_CAST_WILL, "[X:assetSpells]" + V_ASSET_SPELL,
+            "[X:assetLists]Asset List", V_CANTRIPS}, "Gives spells or free casts. Extra Cantrips Known uses the number; Cast Without Slot uses it as the casts.");
+    fx(F_WEAPON, "BTDXNW", new String[]{"[X:abilities]" + V_OVERRIDE_STAT, V_DIE, "[X:damageTypes]" + V_DMG_TYPE_WEAPON, V_MAGICAL, "[X:masteries]Use Mastery Property"},
+            "Changes how weapons or Unarmed Strikes work (the attacks the feature's condition / Only when allows). The damage die uses the number "
+            + "as its size (Martial Arts); a damage type is offered as another way to attack.");
+    fx(F_META, "BTDXNW", new String[]{"Ignore V/S/M Components", "Double Range", "Double Duration", "[X:damageTypes]" + V_SPELL_DMG_TYPE,
+            V_AUTO_SAVE, "[X:abilities]" + V_ADD_MOD_DMG}, "Changes how spells are cast (Allies Auto-Succeed Save: up to the number of them).");
+    fx(F_MARK, "BTDXNW", new String[]{V_ASSIGN_MARK, V_CLEAR_MARK}, "Marks a creature with an ID (the number) that conditions and activations can check.");
+    fx(F_PREVENT, "BTDXNW", new String[]{V_NEGATE, V_HALVE, V_REDUCE, V_NO_MOVE, V_NO_HEAL, V_SUPPRESS, V_NO_SPELLS, V_STAY_UP, "Prevent Reactions", "Prevent Opportunity Attacks"},
+            "Stops or reduces something. Reduce uses the number; Drop to HP Instead of 0 uses it as the Hit Points kept.");
+    fx(F_SIGNAL, "BTDNW", null, "Sends a signal ID that Signal ID Received activations listen for.");
+    fx(F_REROLL, "BTDXNW", new String[]{V_REROLL, V_REROLL_ADV, V_MIN_DIE, V_SET_DIE, V_SCORE_MIN, "[X:abilities]" + V_ATTACK, "[X:skills]" + V_SKILL,
+            "[X:abilities]" + V_CHECK, "[X:abilities]" + V_SAVE, V_INIT, V_CONC, "Death Saving Throw", "Only With Proficiency"},
+            "Rerolls or fixes a die (a number added to a reroll is a bonus; the minimum / fixed value uses the number).");
+}
+
+static String[] withExtra(String[] base, String... more) {
+    String[] out = Arrays.copyOf(base, base.length + more.length);
+    System.arraycopy(more, 0, out, base.length, more.length);
+    return out;
 }
 
 // "[X:skills]Skill Check" -> {"X:skills", "Skill Check"}
@@ -266,6 +320,8 @@ static String optName(String opt) { return parseOpt(opt)[1]; }
 
 // Dynamic lists for X fields ("resources" comes from the class being edited: its resources and features with uses)
 static java.util.function.Supplier<List<String>> resourceNames = ArrayList::new;
+// "features" (Under Effect): ability names of the class being edited (ClassEditor sets it)
+static java.util.function.Supplier<List<String>> featureNames = ArrayList::new;
 
 static List<String> source(String src) {
     switch (src) {
@@ -284,6 +340,8 @@ static List<String> source(String src) {
             return out;
         }
         case "resources": return resourceNames.get();
+        case "features": return featureNames.get();
+        case "masteries": return new ArrayList<>(WeaponRules.MASTERY_INFO.keySet());
         default: return Collections.emptyList();
     }
 }
@@ -744,6 +802,7 @@ static Map<String, Object> upgrade(Map<?, ?> old) {
 static final class Rule {
     List<String> when = new ArrayList<>();
     int every;                       // Every N Rounds
+    int signal;                      // Signal ID Received
     ClassFeatures.Amount amount;     // null = all
 
     boolean onRest() {
@@ -760,6 +819,7 @@ static List<Rule> rules(Object o) {
         Rule r = new Rule();
         r.when = CustomAssets.list(m, "when");
         r.every = Math.max(1, subNum(m, RP_ROUNDS, 1));
+        r.signal = subNum(m, RP_SIGNAL, 0);
         r.amount = ClassFeatures.Amount.of(m.get("amount"));
         out.add(r);
     }
@@ -784,7 +844,7 @@ static String rechargeText(List<Rule> rules) {
 
 static String ruleText(Rule r, Map<?, ?> rec, int lv) {
     List<String> w = new ArrayList<>();
-    for (String s : r.when) w.add(RP_ROUNDS.equals(s) ? "every " + r.every + " rounds" : s);
+    for (String s : r.when) w.add(RP_ROUNDS.equals(s) ? "every " + r.every + " rounds" : RP_SIGNAL.equals(s) ? "signal " + r.signal : s);
     String amt = r.amount == null ? "all" : rec != null ? String.valueOf(r.amount.eval(rec, lv)) : r.amount.text();
     return (w.isEmpty() ? "never" : String.join(" / ", w)) + ": regain " + amt;
 }
@@ -859,19 +919,17 @@ static void compile(Map<?, ?> m, ClassFeatures.Feature f) {
         if ((A_CHECK.equals(t) || A_SKILL.equals(t)) && "Failure".equals(CustomAssets.str(a, "outcome"))) { act = ClassFeatures.FAILED_CHECK; break; }
     }
     f.activation = act == null || recordOnly ? ClassFeatures.PASSIVE : act;
+    // Combat runs every activation through FeatureRuntime; the compiled activation only drives the sheet's text and buttons.
+    // Triggers are listed so the card says when the feature fires.
+    boolean hasPassive = acts.isEmpty();
     for (Map<String, Object> a : acts) {
-        if (recordOnly) {
-            f.triggers.add(entryText(a, null, f.level));
-            continue;
-        }
-        if (A_HIT.equals(a.get("type")) && "Start of".equals(CustomAssets.str(a, "timing")) && !ClassFeatures.ON_HIT.equals(f.activation)) f.beforeAttack = true;
         String t = CustomAssets.str(a, "type");
-        boolean runtime = A_PASSIVE.equals(t) || A_ACTIVE.equals(t) || (ClassFeatures.ON_HIT.equals(f.activation) && (A_HIT.equals(t) || A_DAMAGE.equals(t)))
-                || (ClassFeatures.INITIATIVE.equals(f.activation) && A_INIT.equals(t))
-                || (ClassFeatures.FAILED_CHECK.equals(f.activation) && (A_CHECK.equals(t) || A_SKILL.equals(t)))
-                || (f.beforeAttack && A_HIT.equals(t));
-        if (!runtime) f.triggers.add(entryText(a, null, f.level));
+        if (A_PASSIVE.equals(t)) hasPassive = true;
+        if (A_HIT.equals(t) && "Start of".equals(CustomAssets.str(a, "timing")) && act != null && !ClassFeatures.ON_HIT.equals(act)) f.beforeAttack = true;
+        if (!A_PASSIVE.equals(t) && !A_ACTIVE.equals(t)) f.triggers.add(entryText(a, null, f.level));
     }
+    // a feature that only fires on triggers isn't an always-on bonus on the sheet
+    if (ClassFeatures.PASSIVE.equals(f.activation) && !hasPassive) recordOnly = true;
     boolean passive = ClassFeatures.PASSIVE.equals(f.activation);
 
     // ---- uses ----
@@ -933,11 +991,14 @@ static void compile(Map<?, ?> m, ClassFeatures.Feature f) {
         String type = CustomAssets.str(e, "type");
         Type spec = EFFECTS.get(type);
         if (spec == null) continue;
-        if (recordOnly) {
-            f.logged.add(entryText(e, null, f.level));
+        List<String> vals = values(e);
+        // triggered-only features, and always-on effects the sheet can't apply on its own terms (a condition beyond what's
+        // worn, an Only-when, a creature other than you): Combat's FeatureRuntime runs them, the sheet doesn't
+        boolean runtimeOnly = recordOnly || (passive && !sheetSafe(cond, e));
+        if (runtimeOnly) {
+            if (!FeatureRuntime.automated(type, vals)) f.logged.add(entryText(e, null, f.level));
             continue;
         }
-        List<String> vals = values(e);
         ClassFeatures.Amount amount = ClassFeatures.Amount.of(e.get("amount"));
         ClassFeatures.Dice dice = ClassFeatures.Dice.of(e.get("dice"));
         boolean selfOnly = actors(e).equals(Collections.singletonList("Self"));
@@ -1072,9 +1133,24 @@ static void compile(Map<?, ?> m, ClassFeatures.Feature f) {
                 break;
             default:
         }
-        if (!used) f.logged.add(entryText(e, null, f.level));
-        else if (!selfOnly && passive && spec.has('B')) f.logged.add(entryText(e, null, f.level) + " (applied to you; others are up to the table)");
+        if (!used && !FeatureRuntime.automated(type, vals)) f.logged.add(entryText(e, null, f.level));
     }
+}
+
+// Can the sheet apply this always-on effect by itself? Only when the feature's condition is about what the character wears
+// (the sheet's armor / Shield checks) and the effect has no Only-when of its own and affects only the character.
+static boolean sheetSafe(List<Map<String, Object>> cond, Map<String, Object> e) {
+    if (!entries(e, "when").isEmpty()) return false;
+    List<String> who = actors(e);
+    if (!who.isEmpty() && !who.equals(Collections.singletonList("Self"))) return false;
+    for (Map<String, Object> c : cond) {
+        if (c.containsKey("op")) continue;
+        if (!C_EQUIP.equals(c.get("type"))) return false;
+        for (String v : values(c)) {
+            if (!V_NO_ARMOR.equals(v) && !V_SHIELD.equals(v) && !V_HEAVY.equals(v) && !"Light Armor".equals(v) && !"Medium Armor".equals(v)) return false;
+        }
+    }
+    return true;
 }
 
 private static void applyTargeting(Map<String, Object> e, ClassFeatures.Feature f) {

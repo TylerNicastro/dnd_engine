@@ -52,7 +52,17 @@ private static String restPreview(Map<?, ?> rec, boolean longRest) {
         int back = ClassFeatures.regained(a, longRest, u, rec);
         if (back > 0) parts.add(a.f.name + " +" + back);
     }
-    return parts.isEmpty() ? "" : "\n\nRecovers: " + String.join(", ", parts) + ".";
+    // features that act when this rest ends (FeatureRuntime.restTriggers)
+    List<String> trig = new ArrayList<>();
+    for (ClassFeatures.Active a : ClassFeatures.active(rec)) {
+        if (a.f.json == null) continue;
+        for (Map<String, Object> act : FeatureSchema.entries(a.f.json, "activations")) {
+            List<String> v = FeatureSchema.values(act);
+            if (FeatureSchema.A_REST.equals(act.get("type")) && (v.isEmpty() || v.contains(longRest ? "Long Rest" : "Short Rest")) && !trig.contains(a.f.name)) trig.add(a.f.name);
+        }
+    }
+    String also = trig.isEmpty() ? "" : "\n\nAlso: " + String.join(", ", trig) + ".";
+    return (parts.isEmpty() ? "" : "\n\nRecovers: " + String.join(", ", parts) + ".") + also;
 }
 
 // One card per class / subclass feature the character has

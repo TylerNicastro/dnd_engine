@@ -330,10 +330,11 @@ static final class Entry {
     final String type;
     final FeatureSchema.Type spec;
     final Map<String, Object> orig;
-    Multi values, extra, who, saves;
-    JComboBox<String> economy, timing, cmp, duration, outcome, mode, dc, applies;
-    ConditionUI prior, interrupted;
-    JSpinner number, max, range, cost;
+    Multi values, extra, who, saves, at;
+    JComboBox<String> economy, timing, cmp, duration, outcome, mode, dc, applies, onSave;
+    JCheckBox repeat;
+    ConditionUI prior, interrupted, when;
+    JSpinner number, max, range, cost, dcValue, dcPerUse;
     JCheckBox percent, half, against, shield;
     Formula formula;
 
@@ -373,7 +374,7 @@ static final class Entry {
         panel.add(head);
 
         String[] whoOpts = kind == ACT ? FeatureSchema.ACT_ACTORS : kind == COND ? FeatureSchema.COND_ACTORS : FeatureSchema.EFFECT_ACTORS;
-        for (char code : "XANLOCBTDP".toCharArray()) {
+        for (char code : "XANLOCBRTDPW".toCharArray()) {
             if (!spec.has(code)) continue;
             switch (code) {
                 case 'X':
@@ -455,6 +456,16 @@ static final class Entry {
                     panel.add(labelled(kind == ACT ? "Who triggers it" : kind == COND ? "Who is checked" : "Who is affected", who.panel));
                     break;
                 }
+                case 'R': {
+                    Map<String, Object> ai = FeatureSchema.map(m.get("at"));
+                    at = new Multi("Aimed at", FeatureSchema.ACT_ACTORS, ai, true);
+                    at.onChange = onChange;
+                    panel.add(labelled("Aimed at", FeatureEditor.row(at.panel, FeatureEditor.help("Who the attack, damage or spell is aimed at. Leave it empty for anyone."))));
+                    break;
+                }
+                case 'W':
+                    when = chain(m, "when", "Only when", "this effect's own condition, on top of the feature's", onChange);
+                    break;
                 case 'T':
                     panel.add(labelled("Targeting", targeting(FeatureSchema.map(m.get("targeting")), onChange)));
                     break;
@@ -467,7 +478,7 @@ static final class Entry {
             }
         }
         // type extras
-        if (FeatureSchema.A_SKILL.equals(type) || FeatureSchema.A_CHECK.equals(type) || FeatureSchema.A_SAVE.equals(type)) {
+        if (FeatureSchema.A_SKILL.equals(type) || FeatureSchema.A_CHECK.equals(type) || FeatureSchema.A_SAVE.equals(type) || FeatureSchema.A_HIT.equals(type)) {
             outcome = FeatureEditor.combo(FeatureSchema.OUTCOMES);
             outcome.setSelectedItem(CustomAssets.str(m, "outcome").isEmpty() ? FeatureSchema.OUTCOMES[0] : CustomAssets.str(m, "outcome"));
             panel.add(labelled("Result", FeatureEditor.row(outcome)));
@@ -539,18 +550,33 @@ static final class Entry {
         range.setPreferredSize(new Dimension(70, 28));
         dc = FeatureEditor.combo(FeatureSchema.DC_ABILITIES);
         dc.setSelectedItem(CustomAssets.str(tg, "dc").isEmpty() ? FeatureSchema.DC_SPELL : CustomAssets.str(tg, "dc"));
+        dcValue = AssetLibraryPanel.spinner(CustomAssets.intVal(tg, "dcValue", 10), 1, 40);
+        dcValue.setPreferredSize(new Dimension(60, 28));
+        dcPerUse = AssetLibraryPanel.spinner(CustomAssets.intVal(tg, "dcPerUse", 0), 0, 20);
+        dcPerUse.setPreferredSize(new Dimension(56, 28));
+        JPanel fixedRow = FeatureEditor.row(FeatureEditor.muted("DC"), dcValue, FeatureEditor.muted("+"), dcPerUse, FeatureEditor.muted("per use since it last refilled"));
+        onSave = FeatureEditor.combo("Fails", "Succeeds", "Either");
+        onSave.setSelectedItem(CustomAssets.str(tg, "onSave").isEmpty() ? "Fails" : CustomAssets.str(tg, "onSave"));
+        repeat = FeatureEditor.check("Repeats the save at the end of each of its turns (a success ends it)");
+        repeat.setSelected(CustomAssets.bool(tg, "repeat"));
+        JPanel landsRow = FeatureEditor.row(FeatureEditor.muted("Lands when the creature"), onSave, repeat);
         JPanel saveRow = FeatureEditor.row(FeatureEditor.muted("Save"), saves.panel, half);
         JPanel dcRow = FeatureEditor.row(FeatureEditor.muted("DC from"), dc, FeatureEditor.help("8 + Proficiency Bonus + this ability's modifier. Spell DC uses the class's spellcasting ability (Wisdom if it has none)."));
         p.add(FeatureEditor.row(mode));
         p.add(saveRow);
         p.add(dcRow);
+        p.add(fixedRow);
+        p.add(landsRow);
         p.add(FeatureEditor.row(FeatureEditor.muted("Max targets"), max, FeatureEditor.muted("(0 = no limit)"), FeatureEditor.muted("Range"), range, FeatureEditor.muted("ft. (0 = self / touch)")));
         Runnable sync = () -> {
             boolean save = FeatureSchema.M_SAVE.equals(mode.getSelectedItem());
             saveRow.setVisible(save);
             dcRow.setVisible(save);
+            fixedRow.setVisible(save && FeatureSchema.DC_FIXED.equals(dc.getSelectedItem()));
+            landsRow.setVisible(save);
             p.revalidate();
         };
+        dc.addActionListener(e -> sync.run());
         mode.addActionListener(e -> sync.run());
         sync.run();
         return p;
@@ -581,6 +607,8 @@ static final class Entry {
         if (formula != null) formula.write(out);
         if (applies != null && !Formula.NONE.equals(formula.mode.getSelectedItem())) out.put("applies", applies.getSelectedItem());
         if (who != null) out.put("who", who.value());
+        if (at != null && !at.selected.isEmpty()) out.put("at", at.value());
+        if (when != null && !when.read().isEmpty()) out.put("when", when.read());
         if (mode != null) {
             Map<String, Object> tg = new LinkedHashMap<>();
             tg.put("mode", mode.getSelectedItem());
@@ -588,6 +616,12 @@ static final class Entry {
                 tg.put("saves", new ArrayList<Object>(saves.selected));
                 tg.put("half", half.isSelected());
                 tg.put("dc", dc.getSelectedItem());
+                if (FeatureSchema.DC_FIXED.equals(dc.getSelectedItem())) {
+                    tg.put("dcValue", dcValue.getValue());
+                    tg.put("dcPerUse", dcPerUse.getValue());
+                }
+                if (!"Fails".equals(onSave.getSelectedItem())) tg.put("onSave", onSave.getSelectedItem());
+                if (repeat.isSelected()) tg.put("repeat", true);
             }
             tg.put("max", max.getValue());
             tg.put("range", range.getValue());
@@ -863,6 +897,8 @@ static final class UsesUI {
     final FeatureEditor.AmountUI max;
     final JSpinner cost;
     final JCheckBox spendAny = FeatureEditor.check("The player picks how many to spend (a pool of points)");
+    final JCheckBox keepOnFail = FeatureEditor.check("Spent only if the roll it was added to then succeeds");
+    final JCheckBox oncePerTurn = FeatureEditor.check("At most once per turn (on top of its uses)");
     final List<RuleUI> rules = new ArrayList<>();
 
     UsesUI(Map<String, Object> u, Supplier<List<String>> names) {
@@ -883,6 +919,8 @@ static final class UsesUI {
         cost = AssetLibraryPanel.spinner(CustomAssets.intVal(u, "cost", 1), 0, 99);
         cost.setPreferredSize(new Dimension(64, 28));
         spendAny.setSelected(CustomAssets.bool(u, "spendAny"));
+        keepOnFail.setSelected(CustomAssets.bool(u, "keepOnFail"));
+        oncePerTurn.setSelected(CustomAssets.bool(u, "oncePerTurn"));
 
         limitedPanel.setLayout(new BoxLayout(limitedPanel, BoxLayout.Y_AXIS));
         limitedPanel.setOpaque(false);
@@ -912,6 +950,8 @@ static final class UsesUI {
         limitedPanel.add(ownPanel);
         limitedPanel.add(labelled("Cost per use", FeatureEditor.row(cost, FeatureEditor.muted("spent each time it's used"))));
         limitedPanel.add(labelled("", FeatureEditor.row(spendAny)));
+        limitedPanel.add(labelled("", FeatureEditor.row(keepOnFail)));
+        limitedPanel.add(labelled("", FeatureEditor.row(oncePerTurn)));
         List<Map<String, Object>> rs = FeatureSchema.entries(u, "replenish");
         if (rs.isEmpty()) {
             Map<String, Object> r = new LinkedHashMap<>();
@@ -964,6 +1004,8 @@ static final class UsesUI {
         }
         u.put("cost", cost.getValue());
         if (spendAny.isSelected()) u.put("spendAny", true);
+        if (keepOnFail.isSelected()) u.put("keepOnFail", true);
+        if (oncePerTurn.isSelected()) u.put("oncePerTurn", true);
         return u;
     }
 }

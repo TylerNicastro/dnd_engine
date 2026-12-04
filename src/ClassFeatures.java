@@ -42,8 +42,11 @@ static final String[] ACTIVATIONS = {PASSIVE, ACTION, MAGIC, BONUS, REACTION, FR
 
 // ---- amounts ----
 static final String A_NONE = "None", A_FIXED = "Fixed number", A_PB = "Proficiency Bonus", A_MOD = "Ability modifier (min 1)",
-        A_LEVEL = "Class level", A_HALF = "Half class level (round up)", A_TABLE = "By class level";
-static final String[] AMOUNTS = {A_FIXED, A_PB, A_MOD, A_LEVEL, A_HALF, A_TABLE};
+        A_LEVEL = "Class level", A_HALF = "Half class level (round up)", A_TABLE = "By class level",
+        A_SPEED = "Speed", A_HALF_SPEED = "Half Speed", A_SLOT = "Spell slot level", A_SCORE = "Ability score";
+static final String[] AMOUNTS = {A_FIXED, A_PB, A_MOD, A_LEVEL, A_HALF, A_TABLE, A_SPEED, A_HALF_SPEED, A_SLOT, A_SCORE};
+// Combat context for amounts that depend on the moment (FeatureRuntime sets them while it resolves a feature)
+static int ctxSpeed = -1, ctxSlot;
 
 // ---- recharge ----
 static final String R_LONG = "Long Rest", R_SHORT = "Short or Long Rest", R_SHORT_ONE = "Long Rest (one back on a Short Rest)";
@@ -260,8 +263,9 @@ static final class Amount {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("kind", kind);
         switch (kind) {
-            case A_MOD: m.put("ability", ability); break;
-            case A_LEVEL: m.put("mult", mult); break;
+            case A_MOD: case A_SCORE: m.put("ability", ability); break;
+            case A_LEVEL: case A_SPEED: m.put("mult", mult); break;
+            case A_SLOT: m.put("mult", mult); m.put("value", value); break;
             case A_TABLE: {
                 List<Object> l = new ArrayList<>();
                 for (int v : table) l.add(v);
@@ -285,6 +289,12 @@ static final class Amount {
             case A_LEVEL: return lv * mult;
             case A_HALF: return (lv + 1) / 2;
             case A_TABLE: return table[lv - 1];
+            case A_SCORE: return rec == null ? 10 : CharacterStorage.recStatsMap(rec).getOrDefault(ability, 10);
+            case A_SPEED: case A_HALF_SPEED: {
+                int sp = ctxSpeed >= 0 ? ctxSpeed : rec == null ? 30 : speedOf(rec);
+                return A_HALF_SPEED.equals(kind) ? sp / 2 : sp * Math.max(1, mult);
+            }
+            case A_SLOT: return Math.max(0, ctxSlot) * Math.max(1, mult) + value;
             default: return value;
         }
     }
@@ -296,6 +306,10 @@ static final class Amount {
             case A_MOD: return ability + " modifier (min 1)";
             case A_LEVEL: return mult > 1 ? mult + " × class level" : "class level";
             case A_HALF: return "half class level (round up)";
+            case A_SCORE: return ability + " score";
+            case A_SPEED: return mult > 1 ? mult + " × your Speed" : "your Speed";
+            case A_HALF_SPEED: return "half your Speed";
+            case A_SLOT: return (value != 0 ? value + " + " : "") + "the spell slot's level";
             case A_TABLE: {
                 StringBuilder sb = new StringBuilder();
                 int prev = Integer.MIN_VALUE;
@@ -310,6 +324,12 @@ static final class Amount {
             default: return String.valueOf(value);
         }
     }
+}
+
+// Walking Speed on the sheet, with always-on Speed features
+static int speedOf(Map<?, ?> rec) {
+    Integer sp = CharacterStorage.recInt(rec, "speed");
+    return (sp != null ? Math.max(0, sp) : 30) + speedBonus(rec);
 }
 
 static Amount table(int... perLevel) {
@@ -917,6 +937,8 @@ static void rest(Map<String, Object> rec, boolean longRest) {
         rec.remove("spellSlotsUsed");
         rec.remove("freeCastsUsed");
     }
+    // features that act when a rest ends (Font of Inspiration, Sorcerous Restoration, Natural Recovery...)
+    FeatureRuntime.restTriggers(rec, longRest);
 }
 
 // Uses a pool owner gets back on a rest, from its Replenish rules (a Long Rest brings everything back)

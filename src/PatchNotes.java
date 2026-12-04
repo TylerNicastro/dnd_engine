@@ -7,6 +7,14 @@ import java.awt.*;
 class PatchNotes {
 
 static final String[][] NOTES = {
+    {"2026-12-03", "Class features in Combat",
+        "Combat now runs class and subclass abilities from their builder parts, for official and homebrew classes alike: every activation (Active, turn start / end, rolls to hit, damage, checks, saves, conditions gained or lost, Hit Point changes, deaths, spells cast, rests, signals), condition block and effect is handled generically, so a new homebrew ability works without any extra setup.",
+        "Abilities that cost nothing are applied on their own; reactions and abilities with limited uses are offered at the right moment (before or after the d20, when hit, when a save fails...), with a target picker when they affect other creatures.",
+        "Lasting effects (auras, marks, AC / Speed / roll changes, resistances, condition immunities, ongoing damage, saves to end) are shown on each creature and end on schedule or when their ending condition happens.",
+        "Rests on the character sheet also run abilities triggered by a rest (Sorcerous Restoration, Pact Magic slots...), and the rest preview lists them.",
+        "Asset Library: the ability builder has new fields: At (who the trigger is aimed at), When (a per-effect condition), a fixed save DC, what happens on a save (on a failure, on a success or either), repeat saves to end an effect, once-per-turn uses and keeping a use on a failure.",
+        "Official classes: about 450 abilities were rebuilt so Combat can run them (Brutal Strike, Cunning Strike, maneuvers, Evasion, Uncanny Dodge, Stunning Strike, Channel Divinity options, Wild Shape options, auras, smites, Invocations and many more).",
+        "Characters: new \"+ Level 20 Test Characters\" button adds a level 20 character for every class and subclass."},
     {"2026-12-03", "Magic editor, Settings & scrolling text",
         "Asset Library: the class Magic tab is rebuilt in cards: Casting (caster type, spellcasting ability, spellcasting focus, ritual casting, and what a Long Rest lets the character change), Spell slots, Spells per level and Spell lists.",
         "Asset Library: new Custom slot progression: set the slots of every spell level (1st to 9th) at every class level, starting from the Full, Half or Third table, and choose how its levels count when multiclassing. Pact Magic classes can have their own slot count and slot level table.",
