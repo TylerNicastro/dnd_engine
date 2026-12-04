@@ -21,7 +21,8 @@ import java.util.List;
 //                 freeCasts {"Favored Enemy": 2, ...}, slotTurn (round:uid of the turn it last expended a slot),
 //                 deathSaves [successes, failures], dead (characters), ready {kind, trigger, attack} (Ready action),
 //                 featureUses {"Barbarian:Rage": 1, ...} (class feature uses left, copied from the sheet like slots),
-//                 featureTurn {feature key: turn key last used}, sustained (Rage extended since its last turn),
+//                 featureTurn {feature key: turn key last used}, featureRolls {pool key: [stored d20s left]} (Portent),
+//                 featurePicks {feature key: option picked when used} (Starry Form), sustained (Rage extended since its last turn),
 //                 extraStrikes (Unarmed Strikes granted this turn: Flurry of Blows, Martial Arts)}]
 //               (x, y) is the token's top-left square. Size, max HP, speed, AC, initiative bonus, attacks and the
 //               token's look are read from the character (by its "id", see CharacterStorage.loadWithIds) or the NPC
@@ -142,6 +143,8 @@ static class Tok {
     Map<String, Integer> featureUses = new LinkedHashMap<>(); // uses left per pool ("Barbarian:Rage" -> 2), copied from the sheet
     boolean featuresLoaded;
     Map<String, String> featureTurn = new LinkedHashMap<>();  // feature key -> turn key it was last used on (once per turn)
+    Map<String, List<Integer>> featureRolls = new LinkedHashMap<>(); // Stored Rolls left per pool (Portent), copied from the sheet
+    Map<String, String> featurePicks = new LinkedHashMap<>(); // option picked for a feature whose choice is made when used (Starry Form)
     boolean sustained;          // attacked / forced a save / extended since its last turn ended (keeps Rage going)
     int extraStrikes;           // Unarmed Strikes it can still make this turn without the action (Flurry of Blows, Martial Arts)
     // FeatureRuntime: this turn's actions and movement, free attacks / movement granted by features, event counters
@@ -595,6 +598,10 @@ private void loadState() {
             if (m.get("featureTurn") instanceof Map) {
                 for (Map.Entry<?, ?> en : ((Map<?, ?>) m.get("featureTurn")).entrySet()) t.featureTurn.put(String.valueOf(en.getKey()), String.valueOf(en.getValue()));
             }
+            if (m.get("featureRolls") instanceof Map) t.featureRolls = ClassFeatures.rollsMap(m.get("featureRolls"));
+            if (m.get("featurePicks") instanceof Map) {
+                for (Map.Entry<?, ?> en : ((Map<?, ?>) m.get("featurePicks")).entrySet()) t.featurePicks.put(String.valueOf(en.getKey()), String.valueOf(en.getValue()));
+            }
             t.sustained = CustomAssets.bool(m, "sustained");
             t.extraStrikes = Math.max(0, CustomAssets.intVal(m, "extraStrikes", 0));
             // FeatureRuntime state
@@ -837,6 +844,8 @@ private void persistNow() {
         }
         if (t.featuresLoaded) m.put("featureUses", new LinkedHashMap<String, Object>(t.featureUses));
         if (!t.featureTurn.isEmpty()) m.put("featureTurn", new LinkedHashMap<String, Object>(t.featureTurn));
+        if (!t.featureRolls.isEmpty()) m.put("featureRolls", ClassFeatures.rollsJson(t.featureRolls));
+        if (!t.featurePicks.isEmpty()) m.put("featurePicks", new LinkedHashMap<String, Object>(t.featurePicks));
         if (t.sustained) m.put("sustained", true);
         if (t.extraStrikes > 0) m.put("extraStrikes", t.extraStrikes);
         if (t.extraAttacks > 0) m.put("extraAttacks", t.extraAttacks);
@@ -1268,6 +1277,7 @@ private void showCombatSetup() {
         Runnable roll = () -> {
             // class features: Advantage (Feral Instinct), bonuses (Dread Ambusher), dice (Adventurer's Atlas)
             FeatureRuntime.RollMods im = FeatureRuntime.initiativeMods(t);
+            FeatureRuntime.spendOnce(im);
             int d1 = rollD20(), d2 = rollD20();
             boolean adv = im.adv && !im.dis && !im.noAdv, dis = im.dis && !im.adv;
             int d = adv ? Math.max(d1, d2) : dis ? Math.min(d1, d2) : d1;
@@ -1852,6 +1862,10 @@ private void startTurnActions() {
             clearReady(active);      // a readied action lasts until the start of your next turn
         }
         queueOffers(FeatureRuntime.turnStart(active)); // class features: start-of-turn triggers and per-turn uses
+        for (ClassFeatures.Active ra : FeatureRuntime.repicks(active)) { // a choice that can change at the start of each turn (Twinkling Constellations)
+            Tok rt = active;
+            prompts.add(() -> repickPrompt(rt, ra));
+        }
         onTurnStart(active);         // spell effects: durations, start-of-turn damage, Heroism...
         startOfTurnDying(active);    // dying characters roll a death saving throw
     }
@@ -2314,7 +2328,7 @@ private void showAttackPicker(Component anchor, Tok t) {
     List<String> riders = new ArrayList<>();
     for (Map.Entry<CombatSpells.Effect, Tok> en : marksBy(t).entrySet()) {
         CombatSpells.Effect e = en.getKey();
-        riders.add(e.spell + ": hits against " + en.getValue().label + " add " + e.markDice + "d" + e.markSides + " " + e.markType);
+        riders.add(e.spell + ": hits against " + en.getValue().label + " add " + e.markDice + "d" + FeatureRuntime.spellDie(t, e.spell, "", e.markSides) + " " + e.markType);
     }
     if (CombatSpells.has(t.effects, "Divine Favor")) riders.add("Divine Favor: weapon hits add 1d4 Radiant");
     if (readySmite != null && readySmite.caster == t) riders.add("⚡ " + readySmite.known.name + " readied for the next hit with " + smiteNeeds(readySmite.def));
@@ -2358,6 +2372,8 @@ private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.A
 // `afterClose` runs once the roll overlay closes (e.g. to resume a movement after an opportunity attack)
 private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.Attack atk, TargetCheck tc, boolean reaction, Runnable afterClose) {
     final SpellCast cast = tc.cast;
+    final boolean byFeature = featureAttack; // made as part of a class feature (Glorious Defense's attack): not an Opportunity Attack
+    featureAttack = false;
     final boolean isObj = OBJ.equals(target.kind);
     // the attack is made: spend it (Undo gives it back). A spell attack's slot and action were spent when it was cast.
     final boolean usedBonus = cast == null && !reaction && atk.offHand;
@@ -2417,7 +2433,7 @@ private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.A
     if (cast != null && "Sorcerous Burst".equals(cast.def.name)) main.explodeMax = Math.max(0, cast.mod);
     if (!isObj) { // marks: Hex, Hunter's Mark, homebrew (only the caster's own hits)
         for (CombatSpells.Effect e : target.effects) {
-            if (e.caster.equals(att.uid) && e.markDice > 0) parts.add(new DmgPart(e.spell, e.markType, e.markDice, e.markSides, 0));
+            if (e.caster.equals(att.uid) && e.markDice > 0) parts.add(new DmgPart(e.spell, e.markType, e.markDice, FeatureRuntime.spellDie(att, e.spell, "", e.markSides), 0));
         }
     }
     if (atk.weapon != null && CombatSpells.has(att.effects, "Divine Favor")) parts.add(new DmgPart("Divine Favor", "Radiant", 1, 4, 0));
@@ -2431,7 +2447,7 @@ private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.A
     // the feature runtime's view of this attack: one event that moves through the roll's moments (before the d20,
     // after it, once it hits or misses, the damage roll); features read it and write what they change into it
     final FeatureRuntime.Event fev = FeatureRuntime.attackEvent(att, target, atk, cast != null, tc.ranged);
-    fev.opportunity = reaction && cast == null;
+    fev.opportunity = reaction && cast == null && !byFeature;
     fev.spellSource = cast != null && cast.source != null ? cast.source : "";
     fev.cantrip = cast != null && cast.spell.level == 0;
     fev.spellLevel = cast != null ? cast.slot : 0;
@@ -2439,6 +2455,7 @@ private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.A
     final FeatureRuntime.RollMods fm = isObj ? new FeatureRuntime.RollMods()
             : cast != null ? FeatureRuntime.spellAttackMods(att, target, atk, fev.spellSource, tc.ranged) : FeatureRuntime.attackMods(att, target, atk, false, tc.ranged);
     final int[] featHit = {fm.flat + fm.rollDice(rng)}; // feature bonuses to the attack roll (rolled with the d20)
+    if (!isObj) FeatureRuntime.spendOnce(fm); // "next roll only" changes (Sundering Blow) are used up by this attack
     // always-on damage bonuses from class features and their effects (Rage, Potent Spellcasting...)
     if (!isObj) {
         List<String> bw = new ArrayList<>();
@@ -2740,7 +2757,8 @@ private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.A
         undone[0] = true;
         if (cast != null) {
             if (cast.refund != null) cast.refund.run();
-        } else if (reaction) att.reactionsUsed = Math.max(0, att.reactionsUsed - 1);
+        } else if (reaction && !byFeature) att.reactionsUsed = Math.max(0, att.reactionsUsed - 1);
+        else if (reaction) { /* a feature's attack: nothing was spent for it */ }
         else if (usedBonus) bonusAttackUsed = false;
         else if (usedStrike) att.extraStrikes++;
         else if (usedExtra) att.extraAttacks++;
@@ -2791,12 +2809,16 @@ private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.A
     Runnable useRiders = () -> {
         syncEv.run();
         fev.timing = FeatureRuntime.T_AFTER;
+        FeatureRuntime.settle(fev); // effects that waited for the result (Brutal Strike's damage on a hit) happen first
         for (Map.Entry<FeatureRuntime.Offer, Boolean> en : new ArrayList<>(wanted.entrySet())) {
             FeatureRuntime.Offer o = en.getKey();
             if (!en.getValue() || o.applied || usedHere.contains(o.a.key()) || (!o.auto && !stillOffered(o))) continue;
             usedHere.add(o.a.key());
             FeatureRuntime.apply(o);
         }
+    };
+    // the riders' extra dice (as features left them: Cunning Strike may have paid with some) join the damage
+    Runnable addExtras = () -> {
         boolean crit = isCrit.getAsBoolean();
         for (int i = extraAdded[0]; i < fev.extra.size(); i++) {
             FeatureRuntime.Extra x = fev.extra.get(i);
@@ -2813,22 +2835,45 @@ private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.A
         if (!applied[0] && hitNow && readyFits && !smited[0] && readySmite != null && castBlocker(att, readySmite.known, readySmite.def).isEmpty()) {
             applySmite.accept(readySmite); // the readied smite lands with this hit
         }
+        Runnable finish;
         if (!applied[0] && hitNow) {
             // the ticked hit riders land first (their extra dice join the damage; saves and conditions happen now)
             useRiders.run();
-            if (!rolledDmg[0]) rollDmg.doClick();
-            apply.doClick();
+            finish = () -> {
+                addExtras.run();
+                if (!rolledDmg[0]) rollDmg.doClick();
+                apply.doClick();
+                close[0].run();
+                refreshAll();
+            };
         } else if (!applied[0]) {
             useRiders.run(); // riders that answer a miss (Studied Attacks, Riposte)
-            if (weaponAttack && cast == null && !sanctFail[0] && "Graze".equals(atk.mastery) && atk.abilityMod > 0) {
-                graze.doClick();
-            } else {
-                setStatus(sanctFail[0] ? att.label + " fails the Sanctuary save: the attack on " + target.label + " is lost."
-                        : att.label + "'s " + (cast != null ? atk.name : "attack") + " on " + target.label + " misses.");
-            }
+            finish = () -> {
+                addExtras.run();
+                if (weaponAttack && cast == null && !sanctFail[0] && "Graze".equals(atk.mastery) && atk.abilityMod > 0) {
+                    graze.doClick();
+                } else {
+                    setStatus(sanctFail[0] ? att.label + " fails the Sanctuary save: the attack on " + target.label + " is lost."
+                            : att.label + "'s " + (cast != null ? atk.name : "attack") + " on " + target.label + " misses.");
+                }
+                close[0].run();
+                refreshAll();
+            };
+        } else {
+            finish = () -> {
+                close[0].run();
+                refreshAll();
+            };
         }
-        close[0].run();
-        refreshAll();
+        // features the riders started that are about this roll (Cunning Strike after Sneak Attack, a Brutal Strike effect):
+        // asked now, before the damage is rolled, since they can change it
+        Runnable[] drain = new Runnable[1];
+        drain[0] = () -> {
+            List<FeatureRuntime.Offer> more = FeatureRuntime.takePending();
+            if (more.isEmpty()) finish.run();
+            else presentOffers(more, drain[0]);
+        };
+        drain[0].run();
     });
     foot.add(undo, BorderLayout.WEST);
     foot.add(done, BorderLayout.EAST);
@@ -2911,7 +2956,7 @@ private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.A
                     continue;
                 }
                 JButton fb = economyButton("⚡ " + (o.owner == att ? "" : o.owner.label + ": ") + o.name(), featureColor(o.economy), o.text());
-                fb.addActionListener(ev -> {
+                fb.addActionListener(ev -> withChoices(o, () -> {
                     usedHere.add(o.a.key());
                     FeatureRuntime.apply(o);
                     if (fev.reroll) {
@@ -2927,7 +2972,7 @@ private void showAttackRoll(Component anchor, Tok att, Tok target, WeaponRules.A
                     }
                     flushPrompts();
                     render[0].run();
-                });
+                }));
                 featButtons.add(fb);
             }
             // riders for the outcome as it stands
@@ -3885,6 +3930,8 @@ private int dealDamage(Tok target, int amount, Tok source, boolean meleeHit) {
     if (pre.halve) amount /= 2;
     amount = Math.max(0, amount - pre.reduce);
     if (amount <= 0) return 0;
+    amount = FeatureRuntime.absorbWard(target, amount); // a ward (Arcane Ward, Bastion of Law) takes damage before Temporary Hit Points
+    if (amount <= 0) return 0;
     boolean hadTemp = target.tempHp > 0;
     int absorbed = Math.min(target.tempHp, amount);
     target.tempHp -= absorbed;
@@ -3901,7 +3948,7 @@ private int dealDamage(Tok target, int amount, Tok source, boolean meleeHit) {
             if (zero.stayAt >= 0) break;
             FeatureRuntime.apply(o);
         }
-        if (zero.stayAt > 0) target.hp = Math.min(target.maxHp, zero.stayAt);
+        if (zero.stayAt > 0) target.hp = Math.max(target.hp, Math.min(target.maxHp, zero.stayAt));
     }
     if (lost > 0 || absorbed > 0) FeatureRuntime.count(target, FeatureSchema.V_TOOK_DAMAGE);
     if (lost > 0) damageAtZero(target, hpBefore, lost);
@@ -4067,6 +4114,7 @@ private SaveRoll rollSave(Tok who, String ability, int dc, int cover, boolean ad
     }
     // class features and their lasting effects (FeatureRuntime): Advantage, bonuses, dice, a lowest d20 or total
     FeatureRuntime.RollMods fm = FeatureRuntime.saveMods(who, ability, source, r.kind);
+    FeatureRuntime.spendOnce(fm); // "next roll only" changes (Staggering Blow) are used up by this save
     if (fm.adv) r.adv = true;
     if (fm.dis) r.dis = true;
     if (fm.noAdv) r.adv = false;
@@ -4299,12 +4347,12 @@ private JPanel saveRow(SaveRoll r, boolean includeBox, Runnable onChange) {
                 }
                 for (FeatureRuntime.Offer o : saveOffers(r)) {
                     JButton ob = Tokens.smallButton("⚡ " + o.name(), o.owner.label + ": " + o.text());
-                    ob.addActionListener(e -> {
+                    ob.addActionListener(e -> withChoices(o, () -> {
                         applySaveOffer(r, o);
                         vis[0].run();
                         paint.run();
                         onChange.run();
-                    });
+                    }));
                     featRow.add(ob);
                 }
             }
@@ -5057,7 +5105,8 @@ private void beginSpellTargeting(SpellCast c) {
 
 private int spellRange(SpellCast c) {
     if ("Spare the Dying".equals(c.def.name)) return 15 << c.scale; // doubles at levels 5, 11 and 17
-    return c.def.meleeAttack ? c.def.reach : c.def.range;
+    int base = c.def.meleeAttack ? c.def.reach : c.def.range;
+    return base + FeatureRuntime.spellRangeBonus(c.caster, c.def.name, c.spell.level, c.source, base); // Increase Spell Range
 }
 
 private String spellPrompt(SpellCast c) {
@@ -6327,7 +6376,9 @@ private void showEffectInfo(Component anchor, Tok t, CombatSpells.Effect e) {
     if (e.sustain) facts.add("Ends at the end of " + t.label + "'s turn unless it attacked an enemy, forced a save or used a Bonus Action to extend it since its last turn.");
     if (e.endOnDamage) facts.add("Ends if it takes damage.");
     if (e.endOnIncap) facts.add("Ends if it's Incapacitated.");
-    if (e.markDice > 0) facts.add(cn + "'s attack-roll hits against " + t.label + " deal +" + e.markDice + "d" + e.markSides + " " + e.markType + " damage.");
+    if (e.markDice > 0) facts.add(cn + "'s attack-roll hits against " + t.label + " deal +" + e.markDice + "d" + FeatureRuntime.spellDie(FeatureRuntime.byUid(e.caster), e.spell, "", e.markSides) + " " + e.markType + " damage.");
+    if (e.wardHp > 0 || e.wardMax > 0) facts.add("A ward with " + e.wardHp + " of " + e.wardMax + " Hit Points: it takes damage before Temporary Hit Points.");
+    if (e.wardDice > 0) facts.add("A ward of " + e.wardDice + "d" + e.wardSides + ": when it takes damage it rolls them (one at a time, as needed) to cut the damage.");
     if (e.ac != 0) facts.add(signedInt(e.ac) + " AC.");
     if (e.speed != 0) facts.add(signedInt(e.speed) + " ft. Speed.");
     if (e.rollDie != 0) facts.add((e.rollDie > 0 ? "+" : "−") + "1d" + Math.abs(e.rollDie) + " to its attack rolls and saving throws.");
@@ -7171,6 +7222,7 @@ private void showDeathSave(Tok t) {
     if (!t.dying()) return;
     // class features: Advantage on death saves (Survivor), bonuses
     FeatureRuntime.RollMods dm = FeatureRuntime.saveMods(t, "", null, "death");
+    FeatureRuntime.spendOnce(dm);
     java.util.function.IntSupplier deathRoll = () -> {
         int a = rollD20(), b = rollD20();
         int r = dm.adv && !dm.dis ? Math.max(a, b) : dm.dis && !dm.adv ? Math.min(a, b) : a;
@@ -7631,6 +7683,7 @@ private void showCheck(String title, String intro, Tok who, String[] skills, Str
     // class features (FeatureRuntime): Advantage, bonuses, a lowest d20 (Reliable Talent)
     boolean prof0 = pc && who.source != null && CharacterStorage.recSkillProficiencies(who.source).contains(skill0);
     FeatureRuntime.RollMods fm = FeatureRuntime.checkMods(who, CombatActions.abilityOf(skill0), skill0, prof0);
+    FeatureRuntime.spendOnce(fm); // "next roll only" changes are used up by this check
     if (fm.adv) adv = true;
     if (fm.dis) dis = true;
     if (fm.noAdv) adv = false;
@@ -7714,7 +7767,7 @@ private void showCheck(String title, String intro, Tok who, String[] skills, Str
                 if (usedOnCheck.contains(o.a.key())) continue; // once per check
                 usedOnCheck.add("seen:" + o.a.key());
                 JButton tb = economyButton(o.name(), App.GOLD, o.owner.label + ": " + o.text());
-                tb.addActionListener(e -> {
+                tb.addActionListener(e -> withChoices(o, () -> {
                     usedOnCheck.add(o.a.key());
                     FeatureRuntime.apply(o);
                     if (o.ev.reroll) {
@@ -7725,7 +7778,7 @@ private void showCheck(String title, String intro, Tok who, String[] skills, Str
                     boost[0] += o.ev.bonus;
                     if (o.ev.bonus != 0) boostWhy.add(o.ev.bonus + " (" + o.name() + ")");
                     renderRef[0].run();
-                });
+                }));
                 boostRow.add(tb);
             }
         }
@@ -8941,6 +8994,8 @@ private void showMapInfo() {
 private void loadFeatures(Tok t) {
     t.featuresLoaded = true;
     t.featureUses = PC.equals(t.kind) && t.source != null ? ClassFeatures.poolsLeft(t.source) : new LinkedHashMap<>();
+    t.featureRolls = PC.equals(t.kind) && t.source != null ? ClassFeatures.rollsLeft(t.source, new Random()) : new LinkedHashMap<>();
+    t.featurePicks.clear();
 }
 
 private static List<ClassFeatures.Active> featuresOf(Tok t) {
@@ -9047,6 +9102,9 @@ public void grant(Tok t, String what, int n, Tok toward) {
             break;
         case "Additional Bonus Action": if (mine) bonusAttackUsed = false; break;
         case "Additional Reaction": t.reactionsUsed = Math.max(0, t.reactionsUsed - 1); break;
+        case FeatureSchema.V_IMMEDIATE_ATTACK:
+            if (toward != null) prompts.add(() -> reactionAttack(t, toward, n)); // an attack right now, part of the feature's use
+            break;
         case FeatureSchema.V_ATTACK_ACTION:
             if (mine) t.extraAttacks += n;
             else if (toward != null) prompts.add(() -> reactionAttack(t, toward, n));
@@ -9086,6 +9144,26 @@ public void grant(Tok t, String what, int n, Tok toward) {
 }
 
 // A reaction attack a feature grants on someone else's turn (Riposte, Retaliation): pick a weapon, then roll
+// At the start of its turn a creature may change the option in force of a feature whose choice is made when used
+private void repickPrompt(Tok t, ClassFeatures.Active a) {
+    List<String> opts = FeatureRuntime.pickOptions(a);
+    if (opts.size() < 2 || t.dead) {
+        flushPrompts();
+        return;
+    }
+    List<String> labels = new ArrayList<>();
+    String cur = FeatureRuntime.picked(t, a);
+    for (String o2 : opts) labels.add(o2.equalsIgnoreCase(cur) ? o2 + " (keep)" : o2);
+    pickOverlay(t.label + ": " + a.f.name, "Change " + a.f.name + " at the start of the turn" + (cur.isEmpty() ? "" : " (now: " + cur + ")") + "?", labels, i -> {
+        FeatureRuntime.setPick(t, a, opts.get(i));
+        persistSoon();
+        refreshAll();
+        flushPrompts();
+    });
+}
+
+private boolean featureAttack; // the next attack roll overlay is a class feature's attack (reactionAttack)
+
 private void reactionAttack(Tok t, Tok target, int n) {
     if (t.down() || target == null || target.down() || !tokens.contains(target)) {
         flushPrompts();
@@ -9109,6 +9187,7 @@ private void reactionAttack(Tok t, Tok target, int n) {
         b.setAlignmentX(Component.LEFT_ALIGNMENT);
         b.addActionListener(e -> {
             close[0].run();
+            featureAttack = true;
             showAttackRoll(board, t, target, a, checkTarget(t, target, a), true);
         });
         body.add(b);
@@ -9217,10 +9296,12 @@ private void presentOffers(List<FeatureRuntime.Offer> offers, Runnable then) {
     use.addActionListener(e -> {
         chosen[0] = true;
         close[0].run();
-        FeatureRuntime.apply(o);
-        persistSoon();
-        refreshAll();
-        presentOffers(rest, then);
+        withChoices(o, () -> {
+            FeatureRuntime.apply(o);
+            persistSoon();
+            refreshAll();
+            presentOffers(rest, then);
+        });
     });
     skip.addActionListener(e -> close[0].run());
     JPanel foot = new JPanel(new BorderLayout());
@@ -9232,6 +9313,118 @@ private void presentOffers(List<FeatureRuntime.Offer> offers, Runnable then) {
     close[0] = App.showSheetOverlay(board, o.owner.label + ": " + o.name() + "?", body, use, () -> {
         if (!chosen[0]) presentOffers(rest, then);
     });
+}
+
+// Asks what a feature needs before it's used: which stored roll replaces the d20 (Portent), which option is in force
+// (a choice made when used: Starry Form's constellation). Then runs `then`.
+private void withChoices(FeatureRuntime.Offer o, Runnable then) {
+    if (FeatureRuntime.usesStoredRoll(o.a) && o.stored < 0) {
+        List<Integer> left = FeatureRuntime.storedRolls(o.owner, o.a);
+        if (left.size() > 1) {
+            List<String> labels = new ArrayList<>();
+            for (int v : left) labels.add(String.valueOf(v));
+            pickOverlay(o.owner.label + ": " + o.name(), "Which stored roll replaces the d20?", labels, i -> {
+                o.stored = i;
+                withChoices(o, then);
+            });
+            return;
+        }
+        o.stored = 0;
+    }
+    if (o.a.f.pickUse && o.option == null) {
+        List<String> opts = FeatureRuntime.pickOptions(o.a);
+        if (opts.size() > 1) {
+            pickOverlay(o.owner.label + ": " + o.name(), "Choose one:", opts, i -> {
+                o.option = opts.get(i);
+                withChoices(o, then);
+            });
+            return;
+        }
+    }
+    then.run();
+}
+
+// A small overlay of buttons; picking one closes it and passes its index on
+private void pickOverlay(String title, String prompt, List<String> labels, java.util.function.IntConsumer pick) {
+    JPanel body = new JPanel();
+    body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+    body.setOpaque(false);
+    body.add(muted(prompt));
+    body.add(Box.createRigidArea(new Dimension(0, 8)));
+    JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
+    row.setOpaque(false);
+    row.setAlignmentX(Component.LEFT_ALIGNMENT);
+    Runnable[] close = new Runnable[1];
+    for (int i = 0; i < labels.size(); i++) {
+        int idx = i;
+        JButton b = App.overlayButton(labels.get(i), true);
+        b.addActionListener(e -> {
+            close[0].run();
+            pick.accept(idx);
+        });
+        row.add(b);
+    }
+    body.add(row);
+    close[0] = App.showSheetOverlay(board, title, body, null);
+}
+
+// One total divided among creatures (targeting.split): the total is rolled now, the player sets each creature's share
+private void chooseShares(Tok t, ClassFeatures.Active a, FeatureRuntime.Offer o, Runnable then) {
+    List<Tok> who = o.targets != null ? new ArrayList<>(o.targets) : FeatureRuntime.candidates(t, a);
+    int total = FeatureRuntime.rollSplitTotal(o);
+    if (who.size() <= 1) {
+        o.shares = new LinkedHashMap<>();
+        for (Tok x : who) o.shares.put(x, total);
+        then.run();
+        return;
+    }
+    JPanel body = new JPanel();
+    body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+    body.setOpaque(false);
+    body.add(muted(a.f.name + " rolled " + total + ". Divide it among the creatures:"));
+    body.add(Box.createRigidArea(new Dimension(0, 8)));
+    Map<Tok, JSpinner> spins = new LinkedHashMap<>();
+    JLabel left = muted("");
+    Runnable sum = () -> {
+        int s = 0;
+        for (JSpinner sp : spins.values()) s += (Integer) sp.getValue();
+        left.setText(s <= total ? (total - s) + " left to give" : "That's " + (s - total) + " more than " + total + ".");
+        left.setForeground(s <= total ? App.TEXT_MUTED : App.ACCENT_HOVER);
+    };
+    int i = 0;
+    for (Tok x : who) {
+        int even = total / who.size() + (i++ < total % who.size() ? 1 : 0);
+        JSpinner sp = AssetLibraryPanel.spinner(even, 0, total);
+        sp.addChangeListener(e -> sum.run());
+        spins.put(x, sp);
+        JLabel l = new JLabel(x.label + (x == t ? " (you)" : "") + " · " + x.hp + "/" + x.maxHp + " HP");
+        l.setForeground(App.TEXT_LIGHT);
+        JPanel r = new JPanel(new BorderLayout(8, 0));
+        r.setOpaque(false);
+        r.setAlignmentX(Component.LEFT_ALIGNMENT);
+        r.setMaximumSize(new Dimension(420, 34));
+        r.add(l, BorderLayout.CENTER);
+        r.add(sp, BorderLayout.EAST);
+        body.add(r);
+    }
+    left.setAlignmentX(Component.LEFT_ALIGNMENT);
+    body.add(left);
+    sum.run();
+    Runnable[] close = new Runnable[1];
+    JButton go = App.overlayButton("Use " + a.f.name, true);
+    go.setAlignmentX(Component.LEFT_ALIGNMENT);
+    go.addActionListener(e -> {
+        int s = 0;
+        for (JSpinner sp : spins.values()) s += (Integer) sp.getValue();
+        if (s > total) return;
+        o.shares = new LinkedHashMap<>();
+        for (Map.Entry<Tok, JSpinner> en : spins.entrySet()) o.shares.put(en.getKey(), (Integer) en.getValue().getValue());
+        close[0].run();
+        then.run();
+    });
+    body.add(Box.createRigidArea(new Dimension(0, 8)));
+    body.add(go);
+    close[0] = App.showSheetOverlay(board, a.f.name, body, go);
 }
 
 private boolean stillOffered(FeatureRuntime.Offer o) {
@@ -9410,6 +9603,16 @@ private void continueUse(Tok t, ClassFeatures.Active a, FeatureRuntime.Offer o) 
             o.form = id;
             continueUse(t, a, o);
         });
+        return;
+    }
+    // an option chosen each time it's used (Starry Form's constellation)
+    if (a.f.pickUse && o.option == null && FeatureRuntime.pickOptions(a).size() > 1) {
+        withChoices(o, () -> continueUse(t, a, o));
+        return;
+    }
+    // one total divided among the creatures it affects: picked targets first, then the shares
+    if (FeatureRuntime.splits(a) && o.shares == null && (!FeatureRuntime.picksTargets(a) || o.targets != null)) {
+        chooseShares(t, a, o, () -> continueUse(t, a, o));
         return;
     }
     if (types.size() > 1 && o.damageType == null) {

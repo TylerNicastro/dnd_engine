@@ -331,11 +331,11 @@ static final class Entry {
     final FeatureSchema.Type spec;
     final Map<String, Object> orig;
     Multi values, extra, who, saves, at;
-    JComboBox<String> economy, timing, cmp, duration, outcome, mode, dc, applies, onSave;
-    JCheckBox repeat;
+    JComboBox<String> economy, timing, cmp, duration, outcome, mode, dc, applies, onSave, resolve;
+    JCheckBox repeat, split;
     ConditionUI prior, interrupted, when;
     JSpinner number, max, range, cost, dcValue, dcPerUse;
-    JCheckBox percent, half, against, shield;
+    JCheckBox percent, half, against, shield, next;
     Formula formula;
 
     Entry(int kind, Map<String, Object> saved, JComponent[] headButtons, Runnable onRemove, Runnable onChange) {
@@ -488,6 +488,11 @@ static final class Entry {
             against.setSelected(CustomAssets.bool(m, "against"));
             panel.add(labelled("", FeatureEditor.row(against)));
         }
+        if (FeatureSchema.F_ROLL.equals(type) || FeatureSchema.F_REROLL.equals(type)) {
+            next = FeatureEditor.check("Only the next roll it applies to while it lasts (then it's used up)");
+            next.setSelected(CustomAssets.bool(m, "next"));
+            panel.add(labelled("", FeatureEditor.row(next)));
+        }
         if (FeatureSchema.F_AC.equals(type)) {
             shield = FeatureEditor.check("A Shield still adds its bonus with the base formula");
             shield.setSelected(CustomAssets.bool(m, "shield"));
@@ -497,6 +502,14 @@ static final class Entry {
             cost = AssetLibraryPanel.spinner(CustomAssets.intVal(m, "cost", 0), 0, 99);
             cost.setPreferredSize(new Dimension(64, 28));
             panel.add(labelled("Extra cost", FeatureEditor.row(cost, FeatureEditor.muted("uses spent per condition removed (0 = none)"))));
+        }
+        // every effect: happens now, or waits for the triggering roll's result (Brutal Strike's damage on a hit)
+        if (kind == EFFECT) {
+            resolve = FeatureEditor.combo(FeatureSchema.RESOLVES);
+            String rs = CustomAssets.str(m, "resolve");
+            resolve.setSelectedItem(rs.isEmpty() ? FeatureSchema.RS_NOW : rs);
+            panel.add(labelled("Happens", FeatureEditor.row(resolve, FeatureEditor.help("For a trigger that fires before a roll's result "
+                    + "(Roll to Hit \"Start of\" / \"End of\", a save before it's rolled): right away, or only once the roll succeeds (hits) or fails (misses)."))));
         }
         // a condition's readout follows its numbers and comparisons
         if (kind == COND) {
@@ -560,6 +573,8 @@ static final class Entry {
         repeat = FeatureEditor.check("Repeats the save at the end of each of its turns (a success ends it)");
         repeat.setSelected(CustomAssets.bool(tg, "repeat"));
         JPanel landsRow = FeatureEditor.row(FeatureEditor.muted("Lands when the creature"), onSave, repeat);
+        split = FeatureEditor.check("Roll once and divide the total among the creatures (the player sets the shares)");
+        split.setSelected(CustomAssets.bool(tg, "split"));
         JPanel saveRow = FeatureEditor.row(FeatureEditor.muted("Save"), saves.panel, half);
         JPanel dcRow = FeatureEditor.row(FeatureEditor.muted("DC from"), dc, FeatureEditor.help("8 + Proficiency Bonus + this ability's modifier. Spell DC uses the class's spellcasting ability (Wisdom if it has none)."));
         p.add(FeatureEditor.row(mode));
@@ -568,6 +583,7 @@ static final class Entry {
         p.add(fixedRow);
         p.add(landsRow);
         p.add(FeatureEditor.row(FeatureEditor.muted("Max targets"), max, FeatureEditor.muted("(0 = no limit)"), FeatureEditor.muted("Range"), range, FeatureEditor.muted("ft. (0 = self / touch)")));
+        p.add(FeatureEditor.row(split));
         Runnable sync = () -> {
             boolean save = FeatureSchema.M_SAVE.equals(mode.getSelectedItem());
             saveRow.setVisible(save);
@@ -625,13 +641,16 @@ static final class Entry {
             }
             tg.put("max", max.getValue());
             tg.put("range", range.getValue());
+            if (split.isSelected()) tg.put("split", true);
             out.put("targeting", tg);
         }
         if (duration != null) out.put("duration", duration.getSelectedItem());
         if (outcome != null) out.put("outcome", outcome.getSelectedItem());
         if (against != null && against.isSelected()) out.put("against", true);
+        if (next != null && next.isSelected()) out.put("next", true);
         if (shield != null) out.put("shield", shield.isSelected());
         if (cost != null && (Integer) cost.getValue() > 0) out.put("cost", cost.getValue());
+        if (resolve != null && !FeatureSchema.RS_NOW.equals(resolve.getSelectedItem())) out.put("resolve", resolve.getSelectedItem());
         // keep anything an unknown type carried
         if (spec.codes.isEmpty() && spec.values.length == 0) for (Map.Entry<String, Object> en : orig.entrySet()) out.putIfAbsent(en.getKey(), en.getValue());
         return out;
@@ -887,7 +906,7 @@ static final class ConditionUI {
 // Uses: Unlimited, or Limited (max uses, cost per activation, replenish rules) — or spent from a Class Resource /
 // another feature's pool
 // ===============================================================
-static final String OWN = "Its own uses";
+static final String OWN = "Its own uses", NO_DICE = "(no dice)";
 
 static final class UsesUI {
     final JPanel panel = new JPanel();
@@ -899,6 +918,9 @@ static final class UsesUI {
     final JCheckBox spendAny = FeatureEditor.check("The player picks how many to spend (a pool of points)");
     final JCheckBox keepOnFail = FeatureEditor.check("Spent only if the roll it was added to then succeeds");
     final JCheckBox oncePerTurn = FeatureEditor.check("At most once per turn (on top of its uses)");
+    final JCheckBox ask = FeatureEditor.check("Always ask the player before using it (even when it costs nothing)");
+    final JComboBox<String> payFrom;
+    final JSpinner payCount;
     final List<RuleUI> rules = new ArrayList<>();
 
     UsesUI(Map<String, Object> u, Supplier<List<String>> names) {
@@ -921,6 +943,17 @@ static final class UsesUI {
         spendAny.setSelected(CustomAssets.bool(u, "spendAny"));
         keepOnFail.setSelected(CustomAssets.bool(u, "keepOnFail"));
         oncePerTurn.setSelected(CustomAssets.bool(u, "oncePerTurn"));
+        ask.setSelected(CustomAssets.bool(u, "ask"));
+        Map<String, Object> pd = FeatureSchema.map(u.get("payDice"));
+        String pf = CustomAssets.str(pd, "from");
+        payFrom = FeatureEditor.namesCombo(() -> {
+            List<String> out = new ArrayList<>();
+            out.add(NO_DICE);
+            for (String s : names.get()) if (!out.contains(s)) out.add(s);
+            return out;
+        }, pf.isEmpty() ? NO_DICE : pf);
+        payCount = AssetLibraryPanel.spinner(Math.max(1, CustomAssets.intVal(pd, "count", 1)), 1, 40);
+        payCount.setPreferredSize(new Dimension(60, 28));
 
         limitedPanel.setLayout(new BoxLayout(limitedPanel, BoxLayout.Y_AXIS));
         limitedPanel.setOpaque(false);
@@ -961,6 +994,9 @@ static final class UsesUI {
         for (Map<String, Object> r : rs) addRule(r);
 
         panel.add(FeatureEditor.row(limited));
+        panel.add(labelled("", FeatureEditor.row(ask)));
+        panel.add(labelled("Also pays with", FeatureEditor.row(payCount, FeatureEditor.muted("dice of"), payFrom, FeatureEditor.help("Paid with dice taken off another "
+                + "ability's damage on the same roll (Cunning Strike spends Sneak Attack dice). It can't be used when that damage has too few dice."))));
         panel.add(limitedPanel);
         Runnable sync = () -> {
             limitedPanel.setVisible(limited.getSelectedIndex() == 1);
@@ -991,6 +1027,14 @@ static final class UsesUI {
         Map<String, Object> u = new LinkedHashMap<>();
         boolean lim = limited.getSelectedIndex() == 1;
         u.put("limited", lim);
+        if (ask.isSelected()) u.put("ask", true);
+        Object pf = payFrom.getSelectedItem();
+        if (pf != null && !NO_DICE.equals(pf) && !String.valueOf(pf).isEmpty()) {
+            Map<String, Object> pd = new LinkedHashMap<>();
+            pd.put("from", String.valueOf(pf));
+            pd.put("count", payCount.getValue());
+            u.put("payDice", pd);
+        }
         if (!lim) return u;
         Object p = pool.getSelectedItem();
         String ps = p == null || OWN.equals(p) ? "" : String.valueOf(p);
@@ -1199,7 +1243,10 @@ static final class ResourcesUI {
         JButton addDice = App.overlayButton("+ Add a dice tracker", false);
         addDice.setToolTipText("A number of dice of a size (Superiority Dice, Bardic Inspiration…)");
         addDice.addActionListener(e -> add(blank(ClassFeatures.R_DICE), true));
-        JPanel bar = FeatureEditor.row(addValue, addDice);
+        JButton addRolls = App.overlayButton("+ Add stored rolls", false);
+        addRolls.setToolTipText("Dice rolled when it replenishes and kept as numbers to use later (Portent): the maximum is how many, the die their size");
+        addRolls.addActionListener(e -> add(blank(ClassFeatures.R_ROLLS), true));
+        JPanel bar = FeatureEditor.row(addValue, addDice, addRolls);
         panel.add(bar);
         sync();
     }
@@ -1212,6 +1259,7 @@ static final class ResourcesUI {
         m.put("level", 1);
         m.put("max", ClassFeatures.Amount.fixed(2).toJson());
         if (ClassFeatures.R_DICE.equals(type)) m.put("die", ClassFeatures.Amount.fixed(8).toJson());
+        if (ClassFeatures.R_ROLLS.equals(type)) m.put("die", ClassFeatures.Amount.fixed(20).toJson());
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("when", new ArrayList<Object>(Collections.singletonList(FeatureSchema.RP_LONG)));
         m.put("replenish", new ArrayList<Object>(Collections.singletonList(r)));
@@ -1271,7 +1319,8 @@ static final class ResourceCard {
         panel.setMaximumSize(new Dimension(740, Integer.MAX_VALUE));
         name = AssetLibraryPanel.textField(CustomAssets.str(m, "name"), "Resource name (e.g. Focus Points)");
         name.setColumns(18);
-        type.setSelectedItem(ClassFeatures.R_DICE.equals(CustomAssets.str(m, "type")) ? ClassFeatures.R_DICE : ClassFeatures.R_VALUE);
+        String ty0 = CustomAssets.str(m, "type");
+        type.setSelectedItem(Arrays.asList(ClassFeatures.RESOURCE_TYPES).contains(ty0) ? ty0 : ClassFeatures.R_VALUE);
         String[] lv = new String[20];
         for (int i = 0; i < 20; i++) lv[i] = "From level " + (i + 1);
         level = FeatureEditor.combo(lv);
@@ -1322,7 +1371,7 @@ static final class ResourceCard {
         rp.add(FeatureEditor.row(addRule));
         panel.add(labelled("Replenish", rp));
         Runnable sync = () -> {
-            dieRow.setVisible(ClassFeatures.R_DICE.equals(type.getSelectedItem()));
+            dieRow.setVisible(ClassFeatures.R_DICE.equals(type.getSelectedItem()) || ClassFeatures.R_ROLLS.equals(type.getSelectedItem()));
             panel.revalidate();
         };
         type.addActionListener(e -> sync.run());
@@ -1350,7 +1399,7 @@ static final class ResourceCard {
         out.put("type", t);
         out.put("level", level.getSelectedIndex() + 1);
         out.put("max", max.value().toJson());
-        if (ClassFeatures.R_DICE.equals(t)) out.put("die", die.value().toJson());
+        if (ClassFeatures.R_DICE.equals(t) || ClassFeatures.R_ROLLS.equals(t)) out.put("die", die.value().toJson());
         List<Object> rl = new ArrayList<>();
         for (RuleUI r : rules) rl.add(r.read());
         out.put("replenish", rl);

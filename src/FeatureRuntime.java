@@ -94,7 +94,8 @@ static final class Event {
     int bonus, acBonus, reduce, setNatural = -1, minNatural, scoreMin, rerollBonus, stayAt = -1;
     boolean advAdded, disAdded, cancelAdv, cancelDis, forceHit, negate, halve, reroll, rerollAdv, maxDice;
     final List<Extra> extra = new ArrayList<>();     // extra damage on the triggering hit / damage roll
-    final List<Runnable> after = new ArrayList<>();  // riders applied once the hit has landed
+    final List<Deferred> deferred = new ArrayList<>(); // effects waiting for the roll's result (effect.resolve); settle() runs them
+    Event src;                       // the event a signal came from (its damage dice can pay a payDice cost)
     final List<String> log = new ArrayList<>();
 
     Event(String type) { this.type = type; }
@@ -102,6 +103,17 @@ static final class Event {
     Event timing(String t) { timing = t; return this; }
     Event by(CombatPanel.Tok a) { actor = a; return this; }
     Event at(CombatPanel.Tok t) { target = t; return this; }
+}
+
+// An effect that waits for the roll it was triggered on to succeed or fail (effect.resolve)
+static final class Deferred {
+    final Offer o;
+    final Map<String, Object> e;
+
+    Deferred(Offer o, Map<String, Object> e) {
+        this.o = o;
+        this.e = e;
+    }
 }
 
 static final class Extra {
@@ -132,6 +144,10 @@ static final class Offer {
     final Set<String> skip = new HashSet<>(); // effect types the player left out (Lay on Hands without curing)
     String form = "";                // Wild Shape: NPC id
     int slotLevel;                   // Font of Magic: slot to create / convert
+    int stored = -1;                 // Stored Rolls: index of the number used (-1 = the best one for its user)
+    String option;                   // a choice made when used (choice.pickWhen = PICK_USE): the option's name
+    Map<CombatPanel.Tok, Integer> shares; // targeting.split: each creature's part of the total (null = even)
+    int splitTotal = -1;             // targeting.split: a total the host rolled already (-1 = rolled here)
     // results
     final List<String> log = new ArrayList<>();
     boolean applied;
@@ -156,17 +172,58 @@ static void clearCache() {
 
 static List<ClassFeatures.Active> features(CombatPanel.Tok t) {
     if (t == null || !PC.equals(t.kind) || t.source == null) return Collections.emptyList();
+    List<ClassFeatures.Active> c;
     synchronized (FEATURES) {
-        List<ClassFeatures.Active> c = FEATURES.get(t.source);
-        if (c != null) return c;
+        c = FEATURES.get(t.source);
     }
+    if (c == null) {
+        List<ClassFeatures.Active> out = new ArrayList<>();
+        for (ClassFeatures.Active a : ClassFeatures.active(t.source)) if (ClassFeatures.K_FEATURE.equals(a.f.kind) && a.f.json != null) out.add(a);
+        c = Collections.unmodifiableList(out);
+        synchronized (FEATURES) {
+            FEATURES.put(t.source, c);
+        }
+    }
+    // options of a choice made when used (Starry Form's constellations): only the one picked for this token is in force
+    boolean any = false;
+    for (ClassFeatures.Active a : c) if (a.parent != null && a.parent.f.pickUse) { any = true; break; }
+    if (!any) return c;
     List<ClassFeatures.Active> out = new ArrayList<>();
-    for (ClassFeatures.Active a : ClassFeatures.active(t.source)) if (ClassFeatures.K_FEATURE.equals(a.f.kind) && a.f.json != null) out.add(a);
-    out = Collections.unmodifiableList(out);
-    synchronized (FEATURES) {
-        FEATURES.put(t.source, out);
+    for (ClassFeatures.Active a : c) {
+        if (a.parent != null && a.parent.f.pickUse && !a.f.name.equalsIgnoreCase(t.featurePicks.get(a.parent.key()))) continue;
+        out.add(a);
     }
     return out;
+}
+
+// The options a choice-when-used feature offers (its items), and the one in force for a token ("" = none yet)
+static List<String> pickOptions(ClassFeatures.Active a) {
+    List<String> out = new ArrayList<>();
+    if (a != null && a.f.pickUse) for (ClassFeatures.Feature it : ClassFeatures.optionItems(a.f)) out.add(it.name);
+    return out;
+}
+
+static String picked(CombatPanel.Tok t, ClassFeatures.Active a) {
+    String s = t.featurePicks.get(a.key());
+    return s == null ? "" : s;
+}
+
+// Features whose pick the token may change now (at the start of its turn): a choice-when-used feature with a re-pick
+// level it has reached, while that feature's lasting effect is on
+static List<ClassFeatures.Active> repicks(CombatPanel.Tok t) {
+    List<ClassFeatures.Active> out = new ArrayList<>();
+    if (t == null || t.source == null) return out;
+    for (ClassFeatures.Active a : ClassFeatures.active(t.source)) {
+        if (!a.f.pickUse || a.f.repickLevel <= 0 || a.clsLevel < a.f.repickLevel) continue;
+        for (CombatSpells.Effect e : t.effects) if (e.feature && e.key.equals(a.key())) { out.add(a); break; }
+    }
+    return out;
+}
+
+static void setPick(CombatPanel.Tok t, ClassFeatures.Active a, String option) {
+    if (option == null || option.isEmpty()) return;
+    t.featurePicks.put(a.key(), option);
+    if (host != null) host.note(t.label + "'s " + a.f.name + ": " + option + ".");
 }
 
 static List<Map<String, Object>> acts(ClassFeatures.Active a) { return FeatureSchema.entries(a.f.json, "activations"); }
@@ -441,6 +498,11 @@ private static boolean attackKind(Map<String, Object> e, List<String> vals, Even
             case FeatureSchema.V_OPPORTUNITY: if (ev.opportunity) return true; break;
             case FeatureSchema.V_SPELL_ATTACK_TYPE: if (ev.spell && ev.attack != null) return true; break;
             case "Specific Spell": if (ev.spell && FeatureSchema.sub(e, v).contains(ev.spellName)) return true; break;
+            case FeatureSchema.V_SCHOOL: {
+                Spell sp = ev.spell ? SpellData.lookup(ev.spellName) : null;
+                if (sp != null) for (String s : FeatureSchema.sub(e, v)) if (s.equalsIgnoreCase(sp.school)) return true;
+                break;
+            }
             case FeatureSchema.V_USES_ABILITY: {
                 List<String> abs = FeatureSchema.abbrs(FeatureSchema.sub(e, v));
                 String ab = a != null ? a.ability : ev.ability;
@@ -1078,6 +1140,7 @@ static final class RollMods {
     int flat, min, critMin = 20, scoreMin;
     final List<Object[]> dice = new ArrayList<>(); // {count, sides, flat, label}
     final List<String> why = new ArrayList<>();
+    final List<Object[]> once = new ArrayList<>(); // {bearer, effect, entry}: "next roll only" entries this roll used (spendOnce)
 
     void add(RollMods o) {
         adv |= o.adv;
@@ -1089,6 +1152,7 @@ static final class RollMods {
         critMin = Math.min(critMin, o.critMin);
         dice.addAll(o.dice);
         why.addAll(o.why);
+        once.addAll(o.once);
     }
 
     int rollDice(Random r) {
@@ -1100,6 +1164,21 @@ static final class RollMods {
         }
         return s;
     }
+}
+
+// The roll was made: lasting entries that count for the next roll only ("next": Staggering Blow's Disadvantage on the next
+// save, Sundering Blow's +5 on the next attack) are used up; an effect left with nothing ends. Hosts call this once per real
+// roll (queries for previews don't spend anything).
+static void spendOnce(RollMods r) {
+    if (r == null || r.once.isEmpty() || host == null) return;
+    for (Object[] o : r.once) {
+        CombatPanel.Tok bearer = (CombatPanel.Tok) o[0];
+        CombatSpells.Effect fx = (CombatSpells.Effect) o[1];
+        Object entry = o[2];
+        fx.fx.removeIf(x -> x == entry);
+        if (fx.fx.isEmpty() && fx.conds.isEmpty() && fx.mark == 0 && fx.wardMax == 0 && fx.wardDice == 0 && bearer != null && bearer.effects.contains(fx)) host.removeEffect(bearer, fx);
+    }
+    r.once.clear();
 }
 
 // Does a Modify Roll / Reroll entry cover this roll (its roll kinds and their ability / skill lists)?
@@ -1193,6 +1272,7 @@ static RollMods rollMods(CombatPanel.Tok who, CombatPanel.Tok other, Event ev) {
 }
 
 private static void apply(RollMods r, Mod m, Event ev) {
+    if (m.fx != null && CustomAssets.bool(m.e, "next")) r.once.add(new Object[]{m.bearer, m.fx, m.e});
     List<String> v = FeatureSchema.values(m.e);
     String label = m.label();
     if (is(m, FeatureSchema.F_REROLL)) {
@@ -1712,6 +1792,7 @@ private static Offer offer(CombatPanel.Tok o, ClassFeatures.Active a, Map<String
     if (o.down() && !downOk) return null;
     if (!eco.isEmpty() && (CombatConditions.incapacitated(o.conditions) || !host.hasEconomy(o, eco))) return null;
     if (!canPay(o, a)) return null;
+    if (!dicePayable(a, ev)) return null;
     Ctx c = new Ctx(o, otherParty(o, ev), a, ev);
     if (!test(cond(a), c)) return null;
     Offer of = new Offer();
@@ -1721,8 +1802,26 @@ private static Offer offer(CombatPanel.Tok o, ClassFeatures.Active a, Map<String
     of.ev = ev;
     of.economy = eco;
     boolean restLimited = limited(a) && !perTurnPool(a);
-    of.auto = eco.isEmpty() && !restLimited && !CustomAssets.bool(uses(a), "spendAny");
+    of.auto = eco.isEmpty() && !restLimited && !CustomAssets.bool(uses(a), "spendAny") && !CustomAssets.bool(uses(a), "ask");
     return of;
+}
+
+// uses.payDice: {from, count} — also paid with dice taken off another feature's damage on the same roll
+static Map<String, Object> payDice(ClassFeatures.Active a) {
+    return FeatureSchema.map(uses(a).get("payDice"));
+}
+
+static Extra diceSource(Event ev, String from) {
+    for (Event e = ev; e != null; e = e.src) for (Extra x : e.extra) if (x.label.equalsIgnoreCase(from)) return x;
+    return null;
+}
+
+static boolean dicePayable(ClassFeatures.Active a, Event ev) {
+    Map<String, Object> pd = payDice(a);
+    String from = CustomAssets.str(pd, "from");
+    if (from.isEmpty()) return true;
+    Extra x = diceSource(ev, from);
+    return x != null && x.count >= Math.max(1, CustomAssets.intVal(pd, "count", 1));
 }
 
 // Fires an event: applies the automatic offers, returns the optional ones for the host to ask about
@@ -1886,17 +1985,28 @@ static void apply(Offer o) {
     int pay = spendAny ? Math.max(0, o.spend >= 0 ? o.spend : Math.min(Math.max(0, usesBefore), defaultSpend(t, a))) : cost(a);
     if (!keepOnFail) spendUses(t, a, pay);
     t.featureTurn.put(a.key(), turnKey());
-    // ---- resolve ----
-    int savedSpeed = ClassFeatures.ctxSpeed, savedSlot = ClassFeatures.ctxSlot;
-    ClassFeatures.ctxSpeed = t.speed;
-    ClassFeatures.ctxSlot = ev != null ? ev.spellLevel : 0;
-    try {
-        Resolver r = new Resolver(o, pay);
-        r.run();
-    } finally {
-        ClassFeatures.ctxSpeed = savedSpeed;
-        ClassFeatures.ctxSlot = savedSlot;
+    // dice taken off another feature's damage on this roll (Cunning Strike pays with Sneak Attack dice)
+    Map<String, Object> pd = payDice(a);
+    if (!CustomAssets.str(pd, "from").isEmpty()) {
+        Extra x = diceSource(ev, CustomAssets.str(pd, "from"));
+        int n = Math.max(1, CustomAssets.intVal(pd, "count", 1));
+        if (x != null) {
+            n = Math.min(n, x.count);
+            x.count -= n;
+            o.log.add("pays " + n + "d" + x.sides + " of " + x.label);
+        }
     }
+    // a choice made when it's used (Starry Form's constellation): the option picked now is the one in force
+    if (a.f.pickUse) {
+        List<String> opts = pickOptions(a);
+        String pick = o.option != null && opts.contains(o.option) ? o.option : !picked(t, a).isEmpty() ? picked(t, a) : opts.isEmpty() ? "" : opts.get(0);
+        if (!pick.isEmpty()) {
+            t.featurePicks.put(a.key(), pick);
+            o.log.add(pick);
+        }
+    }
+    // ---- resolve ----
+    resolve(o, pay, null);
     if (keepOnFail) {
         // spent only if the roll it was added to now succeeds
         boolean nowSucceeds = ev != null && ev.total + ev.bonus >= ev.dc && ev.dc > 0;
@@ -1908,6 +2018,53 @@ static void apply(Offer o) {
     host.note(line);
     if (onApply != null) onApply.accept(o, line);
     checkEnds(null);
+}
+
+// Runs an offer's effects (only = just these entries, for effects that waited for a roll's result)
+private static void resolve(Offer o, int pay, List<Map<String, Object>> only) {
+    CombatPanel.Tok t = o.owner;
+    int savedSpeed = ClassFeatures.ctxSpeed, savedSlot = ClassFeatures.ctxSlot;
+    ClassFeatures.ctxSpeed = t.speed;
+    ClassFeatures.ctxSlot = o.ev != null ? o.ev.spellLevel : 0;
+    try {
+        Resolver r = new Resolver(o, pay);
+        r.only = only;
+        r.run();
+    } finally {
+        ClassFeatures.ctxSpeed = savedSpeed;
+        ClassFeatures.ctxSlot = savedSlot;
+    }
+}
+
+// The roll is decided: effects that waited for it (effect.resolve) happen now if it went their way. Hosts call this once
+// the final result of an attack roll is known, before its riders and damage.
+static void settle(Event ev) {
+    if (ev == null || ev.deferred.isEmpty() || host == null) return;
+    List<Deferred> waiting = new ArrayList<>(ev.deferred);
+    ev.deferred.clear();
+    Map<Offer, List<Map<String, Object>>> by = new LinkedHashMap<>();
+    for (Deferred d : waiting) {
+        boolean onSuccess = FeatureSchema.RS_SUCCESS.equals(CustomAssets.str(d.e, "resolve"));
+        if (onSuccess == ev.success) by.computeIfAbsent(d.o, k -> new ArrayList<>()).add(d.e);
+    }
+    for (Map.Entry<Offer, List<Map<String, Object>>> en : by.entrySet()) {
+        Offer o = en.getKey();
+        o.log.clear();
+        o.log.add(ev.success ? "on the success" : "on the failure");
+        resolve(o, 0, en.getValue());
+        String line = o.owner.label + " uses " + o.a.f.name + ": " + String.join(", ", o.log) + ".";
+        ev.log.add(line);
+        host.note(line);
+        if (onApply != null) onApply.accept(o, line);
+    }
+    checkEnds(null);
+}
+
+// Is the roll this event is about still undecided (its trigger fired before the result)?
+private static boolean undecided(Event ev) {
+    if (ev == null || T_AFTER.equals(ev.timing)) return false;
+    String ty = ev.type;
+    return FeatureSchema.A_HIT.equals(ty) || FeatureSchema.A_SAVE.equals(ty) || FeatureSchema.A_CHECK.equals(ty) || FeatureSchema.A_SKILL.equals(ty);
 }
 
 private static int defaultSpend(CombatPanel.Tok t, ClassFeatures.Active a) {
@@ -1928,6 +2085,10 @@ private static final class Resolver {
     final Map<String, CombatSpells.Effect> lasting = new LinkedHashMap<>();
     final Map<CombatSpells.Effect, CombatPanel.Tok> lastingOn = new HashMap<>();
     final List<Runnable> afterLasting = new ArrayList<>();
+    List<Map<String, Object>> only;  // effects that waited for a roll's result (settle): just these, now
+    // targeting.split: the one total of each entry, and the creatures it's divided among
+    final IdentityHashMap<Map<String, Object>, Integer> splitTotals = new IdentityHashMap<>();
+    List<CombatPanel.Tok> curTargets = Collections.emptyList();
 
     // A modifier kind that stays on a creature for a while (its Only-when is read at query time)
     boolean lastingModifier(Map<String, Object> e) {
@@ -1958,9 +2119,28 @@ private static final class Resolver {
         healHarm = hasHeal && hasHarm;
         CombatPanel.Tok other = otherParty(t, ev);
         if (other == null && o.targets != null && !o.targets.isEmpty()) other = o.targets.get(0);
+        boolean waits = false;
         for (Map<String, Object> e : fx) {
             String type = CustomAssets.str(e, "type");
+            if (only != null) {
+                boolean in = false;
+                for (Map<String, Object> x : only) if (x.equals(e)) in = true; // effects(a) gives fresh copies: match by content
+                if (!in) continue;
+            } else {
+                // an effect that happens only once the roll succeeds / fails
+                String rs = CustomAssets.str(e, "resolve");
+                boolean onSuccess = FeatureSchema.RS_SUCCESS.equals(rs), onFailure = FeatureSchema.RS_FAILURE.equals(rs);
+                if (onSuccess || onFailure) {
+                    if (undecided(ev)) {
+                        ev.deferred.add(new Deferred(o, e));
+                        waits = true;
+                        continue;
+                    }
+                    if (ev != null && ev.hasOutcome && (onSuccess != ev.success)) continue;
+                }
+            }
             List<CombatPanel.Tok> targets = targets(e, other);
+            curTargets = targets;
             if (healHarm && FeatureSchema.F_HEAL.equals(type)) targets.removeIf(x -> !ally(t, x));
             if (healHarm && FeatureSchema.F_DAMAGE.equals(type)) targets.removeIf(x -> ally(t, x));
             for (CombatPanel.Tok x : targets) {
@@ -1995,6 +2175,7 @@ private static final class Resolver {
                         && !x.concentration.isEmpty() && !(e.conc && x == t)) host.endConcentration(x, a.f.name);
             }
         }
+        if (waits) o.log.add("the rest waits for the roll's result");
         // signals go out once the use's own lasting effects are on (features listening for them check "while raging")
         for (Runnable r : afterLasting) r.run();
     }
@@ -2030,6 +2211,16 @@ private static final class Resolver {
                 }
             }
             if (!who.contains("Self") && o.targets != null && o.targets.contains(t) && who.contains("Any Ally") && !out.contains(t)) out.add(t);
+        }
+        // every creature (but you) within N feet of the other party, that creature included (Mass Fear)
+        if (who.contains(FeatureSchema.A_AREA_TARGET) && other != null && host != null) {
+            int ft = Math.max(5, FeatureSchema.subNum(w, FeatureSchema.A_AREA_TARGET, 10));
+            for (CombatPanel.Tok x : host.creatures()) {
+                if (x == t || x.dead || out.contains(x)) continue;
+                if (x != other && host.distance(other, x) > ft) continue;
+                if (!test(FeatureSchema.entries(e, "when"), new Ctx(t, x, a, ev))) continue;
+                out.add(x);
+            }
         }
         return out;
     }
@@ -2104,6 +2295,7 @@ private static final class Resolver {
                 }
                 int amt = d != null ? d.roll(host.rng(), rec, lv) : number(e, t, lv);
                 if (spentAny() && d != null) amt = rollTimes(d, rec, lv, spent);
+                amt = share(e, x, amt);
                 Map<String, Object> tg = FeatureSchema.map(e.get("targeting"));
                 if (avoided != null && FeatureSchema.M_SAVE.equals(tg.get("mode"))) {
                     List<String> abs = FeatureSchema.abbrs(CustomAssets.list(tg, "saves"));
@@ -2125,6 +2317,7 @@ private static final class Resolver {
                 int amt;
                 if (spentAny()) amt = d != null && d.count(rec, lv) > 0 ? rollTimes(d, rec, lv, spent) : spent + (d != null ? d.flat(rec, lv) : 0);
                 else amt = d != null ? healRoll(d, rec, lv, x) : number(e, t, lv);
+                amt = share(e, x, amt);
                 if (vals.contains(FeatureSchema.V_TEMP_HP)) {
                     if (amt > x.tempHp) x.tempHp = amt;
                     o.log.add((x == t ? "gains " : x.label + " gains ") + amt + " Temporary Hit Points");
@@ -2181,11 +2374,25 @@ private static final class Resolver {
                 for (String v : vals) {
                     if (FeatureSchema.V_EXTRA_ATTACK.equals(v)) continue;
                     int n = Math.max(1, number(e, t, lv));
+                    if (FeatureSchema.V_IMMEDIATE_ATTACK.equals(v)) {
+                        // you attack the affected creature right now (your other party when the effect is on you)
+                        CombatPanel.Tok foe = x != t ? x : other;
+                        if (foe == null || foe.down()) continue;
+                        o.log.add("attacks " + foe.label + " now");
+                        CombatPanel.Tok f2 = foe;
+                        int n2 = n;
+                        afterLasting.add(() -> host.grant(t, v, n2, f2));
+                        continue;
+                    }
                     host.grant(x, v, n, other);
                     o.log.add(grantText(v, n));
                 }
                 return;
             }
+            case FeatureSchema.F_WARD:
+                if (avoided != null && avoided) return;
+                ward(e, x, vals, instant ? durationOf(a, null) : dur);
+                return;
             case FeatureSchema.F_MOVE: {
                 if (avoided != null && avoided) return;
                 int ft = Math.max(0, number(e, t, lv));
@@ -2256,12 +2463,105 @@ private static final class Resolver {
                 if (avoided != null && avoided) return;
                 if (instant) dur = durationOf(a, null);
                 if (FeatureSchema.D_INSTANT.equals(dur)) return;
+                if (FeatureSchema.F_AFFINITY.equals(type)) coverTriggeringDamage(e, x, vals);
                 lasting(e, x, dur);
             }
         }
     }
 
+    // An affinity taken before damage lands (HP Change · Start of, on the creature taking it) also covers that damage:
+    // Resistance halves it, Immunity cancels it (when the creature didn't already have it for every type involved)
+    void coverTriggeringDamage(Map<String, Object> e, CombatPanel.Tok x, List<String> vals) {
+        if (ev == null || !FeatureSchema.A_HP_CHANGE.equals(ev.type) || !T_START.equals(ev.timing) || ev.actor != x || ev.amount >= 0) return;
+        List<String> types = affinityTypes(e);
+        if (ev.damageTypes.isEmpty() || !types.containsAll(ev.damageTypes)) return;
+        Map<String, Integer> had = x.damageMods();
+        boolean already = true;
+        for (String ty : ev.damageTypes) {
+            int mask = had.getOrDefault(DamageRules.normalizeType(ty), 0);
+            if ((mask & (DamageRules.RESIST | DamageRules.IMMUNE)) == 0) already = false;
+        }
+        if (already) return;
+        if (vals.contains("Immunity")) { ev.negate = true; o.log.add("immune to this damage"); }
+        else if (vals.contains(FeatureSchema.V_RESIST)) { ev.halve = true; o.log.add("Resistance to this damage (halved)"); }
+    }
+
+    // The damage types an affinity entry names (Triggering Damage Type: the triggering event's)
+    List<String> affinityTypes(Map<String, Object> e) {
+        List<String> out = new ArrayList<>(FeatureSchema.sub(e, FeatureSchema.V_DMG_TYPE));
+        if (FeatureSchema.values(e).contains(FeatureSchema.V_TRIGGER_TYPE) && ev != null) for (String ty : ev.damageTypes) if (!out.contains(ty)) out.add(ty);
+        return out;
+    }
+
+    // Wards (FeatureSchema.F_WARD): made, topped up, or used to take another creature's damage
+    void ward(Map<String, Object> e, CombatPanel.Tok x, List<String> vals, String dur) {
+        int lv = a.clsLevel;
+        Map<?, ?> rec = t.source;
+        ClassFeatures.Dice d = ClassFeatures.Dice.of(e.get("dice"));
+        if (vals.contains(FeatureSchema.V_WARD_ABSORB)) {
+            // your ward takes the damage the triggering event is about to deal (Projected Ward)
+            CombatSpells.Effect w = wardOf(t, t);
+            if (ev == null || ev.amount >= 0 || w == null) {
+                o.log.add("no ward to take it");
+                return;
+            }
+            int left = Math.max(0, -ev.amount - ev.reduce);
+            int taken = Math.min(left, w.wardHp);
+            w.wardHp -= taken;
+            ev.reduce += taken;
+            o.log.add("its ward takes " + taken + " damage (" + w.wardHp + " left)");
+            return;
+        }
+        if (vals.contains(FeatureSchema.V_WARD_RESTORE)) {
+            CombatSpells.Effect w = wardOf(x, t);
+            if (w == null) return;
+            int n = d != null ? d.roll(host.rng(), rec, lv) : number(e, t, lv);
+            int before = w.wardHp;
+            w.wardHp = Math.min(w.wardMax, w.wardHp + Math.max(0, n));
+            o.log.add((x == t ? "its" : x.label + "'s") + " ward regains " + (w.wardHp - before) + " (" + w.wardHp + "/" + w.wardMax + ")");
+            return;
+        }
+        if (FeatureSchema.D_INSTANT.equals(dur)) dur = FeatureSchema.D_LONG; // a ward lasts until it's used up or replaced
+        // a feature keeps one ward at a time: making a new one ends the old (on whichever creature it was)
+        for (CombatPanel.Tok c : host.creatures()) {
+            if (c == x) continue;
+            for (CombatSpells.Effect old : new ArrayList<>(c.effects)) {
+                if (old.feature && old.key.equals(a.key()) && old.caster.equals(t.uid) && (old.wardMax > 0 || old.wardDice > 0)) host.removeEffect(c, old);
+            }
+        }
+        CombatSpells.Effect le = lasting(e, x, dur);
+        if (vals.contains(FeatureSchema.V_WARD_DICE)) {
+            int count = spentAny() ? spent : d != null ? d.count(rec, lv) : Math.max(1, number(e, t, lv));
+            le.wardDice = Math.max(1, count);
+            le.wardSides = d != null ? d.sides(rec, lv) : 8;
+            o.log.add((x == t ? "" : x.label + " gets ") + "a ward of " + le.wardDice + "d" + le.wardSides);
+        } else {
+            int n = d != null ? (spentAny() ? rollTimes(d, rec, lv, spent) : d.roll(host.rng(), rec, lv)) : number(e, t, lv);
+            le.wardHp = le.wardMax = Math.max(1, n);
+            o.log.add((x == t ? "" : x.label + " gets ") + "a ward of " + le.wardHp + " Hit Points");
+        }
+    }
+
     boolean spentAny() { return CustomAssets.bool(uses(a), "spendAny"); }
+
+    // targeting.split: the entry is rolled once (the first creature's roll, or the host's) and divided among its creatures,
+    // by the player's shares or evenly (the first ones get the remainder)
+    int share(Map<String, Object> e, CombatPanel.Tok x, int rolled) {
+        if (!CustomAssets.bool(FeatureSchema.map(e.get("targeting")), "split")) return rolled;
+        Integer total = splitTotals.get(e);
+        if (total == null) {
+            total = o.splitTotal >= 0 ? o.splitTotal : rolled;
+            splitTotals.put(e, total);
+            o.log.add(total + " divided among " + curTargets.size() + " creature" + (curTargets.size() == 1 ? "" : "s"));
+        }
+        if (o.shares != null) {
+            int given = 0;
+            for (Map.Entry<CombatPanel.Tok, Integer> en : o.shares.entrySet()) if (en.getKey() != x) given += Math.max(0, en.getValue());
+            return Math.max(0, Math.min(total - Math.min(total, given), o.shares.getOrDefault(x, 0)));
+        }
+        int n = Math.max(1, curTargets.size()), i = Math.max(0, curTargets.indexOf(x));
+        return total / n + (i < total % n ? 1 : 0);
+    }
 
     String damageType(Map<String, Object> e, CombatPanel.Tok other) {
         List<String> types = FeatureSchema.sub(e, FeatureSchema.V_DMG_TYPE);
@@ -2310,6 +2610,7 @@ private static final class Resolver {
             }
             if (vals.contains(FeatureSchema.V_STAY_UP)) {
                 ev.stayAt = Math.max(ev.stayAt, Math.max(1, number(e, t, lv)));
+                if (x.hp < ev.stayAt) x.hp = Math.min(Math.max(1, x.maxHp), ev.stayAt); // it drops to that instead of 0, before anything else of this use (healing) lands
                 o.log.add((x == t ? "" : x.label + " ") + "drops to " + ev.stayAt + " HP instead of 0");
                 any = true;
             }
@@ -2321,6 +2622,16 @@ private static final class Resolver {
             if (vals.contains(FeatureSchema.V_REROLL_ADV)) { ev.reroll = true; ev.rerollAdv = true; o.log.add("rerolls with Advantage"); }
             if (vals.contains(FeatureSchema.V_MIN_DIE)) ev.minNatural = Math.max(ev.minNatural, number(e, t, lv));
             if (vals.contains(FeatureSchema.V_SET_DIE)) { ev.setNatural = Math.max(1, Math.min(20, number(e, t, lv))); o.log.add("the d20 becomes " + ev.setNatural); }
+            if (vals.contains(FeatureSchema.V_STORED_ROLL)) {
+                // one of the numbers kept in the Stored Rolls pool its Uses spend (Portent)
+                List<Integer> left = t.featureRolls.get(poolKey(t, a));
+                if (left == null || left.isEmpty()) o.log.add("no stored roll left");
+                else {
+                    int i = o.stored >= 0 && o.stored < left.size() ? o.stored : bestStored(left, x);
+                    ev.setNatural = left.remove(i);
+                    o.log.add("the d20 becomes " + ev.setNatural + " (a stored roll)");
+                }
+            }
             if (vals.contains(FeatureSchema.V_SCORE_MIN) && x.source != null) ev.scoreMin = Math.max(ev.scoreMin, CharacterStorage.recStatsMap(x.source).getOrDefault(ev.ability, 0));
             return true;
         }
@@ -2353,6 +2664,24 @@ private static final class Resolver {
             any = true;
         }
         return any;
+    }
+
+    // The stored number that serves the feature's user best: the lowest that makes an ally's roll succeed (else the
+    // highest), or the highest that makes an enemy's roll fail (else the lowest)
+    int bestStored(List<Integer> left, CombatPanel.Tok roller) {
+        boolean helping = roller == null || ally(t, roller);
+        int mod = ev.total - ev.natural + ev.bonus, dc = ev.dc + (hitEvent() ? ev.acBonus : 0);
+        int best = -1;
+        for (int i = 0; i < left.size(); i++) {
+            int v = left.get(i);
+            boolean ok = hitEvent() ? (v == 20 || (v != 1 && v + mod >= dc)) : v + mod >= dc;
+            if (helping && ok && (best < 0 || v < left.get(best))) best = i;
+            if (!helping && !ok && (best < 0 || v > left.get(best))) best = i;
+        }
+        if (best >= 0) return best;
+        int ext = 0;
+        for (int i = 1; i < left.size(); i++) if (helping ? left.get(i) > left.get(ext) : left.get(i) < left.get(ext)) ext = i;
+        return ext;
     }
 
     boolean against(Map<String, Object> e) { return CustomAssets.bool(e, "against"); }
@@ -2399,6 +2728,16 @@ private static final class Resolver {
         if (!FeatureSchema.F_APPLY.equals(e.get("type")) && !FeatureSchema.F_SHAPE.equals(e.get("type")) && !FeatureSchema.F_MARK.equals(e.get("type"))) {
             Map<String, Object> copy = new LinkedHashMap<>(e);
             copy.remove("targeting");
+            // "Triggering Damage Type": the type of the damage that started it, fixed now (Superior Hunter's Defense)
+            if (FeatureSchema.F_AFFINITY.equals(e.get("type")) && vals.contains(FeatureSchema.V_TRIGGER_TYPE)) {
+                List<Object> nv = new ArrayList<>();
+                for (String v : vals) if (!FeatureSchema.V_TRIGGER_TYPE.equals(v)) nv.add(v);
+                if (!nv.contains(FeatureSchema.V_DMG_TYPE)) nv.add(FeatureSchema.V_DMG_TYPE);
+                copy.put("values", nv);
+                Map<String, Object> subs = new LinkedHashMap<>(FeatureSchema.map(e.get("subs")));
+                subs.put(FeatureSchema.V_DMG_TYPE, new ArrayList<Object>(affinityTypes(e)));
+                copy.put("subs", subs);
+            }
             // numbers that are rolled once when the effect starts (an AC bonus of a die), not on every look
             String ty = CustomAssets.str(e, "type");
             if (copy.get("dice") instanceof Map && (FeatureSchema.F_AC.equals(ty) || FeatureSchema.F_SPEED.equals(ty) || FeatureSchema.F_STAT.equals(ty) || FeatureSchema.F_SENSE.equals(ty))) {
@@ -2479,6 +2818,105 @@ private static final class Resolver {
 }
 
 static final String V_REFILL = FeatureSchema.V_REFILL_TO;
+
+// ---------------- wards (FeatureSchema.F_WARD) ----------------
+// The ward `owner` made on creature x (null = none)
+static CombatSpells.Effect wardOf(CombatPanel.Tok x, CombatPanel.Tok owner) {
+    if (x == null) return null;
+    for (CombatSpells.Effect e : x.effects) if ((e.wardMax > 0 || e.wardHp > 0 || e.wardDice > 0) && (owner == null || e.caster.equals(owner.uid))) return e;
+    return null;
+}
+
+// Damage about to reach creature x (after resistances) goes through its wards first: a Hit Point ward takes it, a dice
+// ward rolls its dice one at a time until the damage is cut to 0 or the dice run out. Returns what's left.
+static int absorbWard(CombatPanel.Tok x, int amount) {
+    if (x == null || amount <= 0) return amount;
+    for (CombatSpells.Effect e : x.effects) {
+        if (amount <= 0) break;
+        if (e.wardHp > 0) {
+            int took = Math.min(e.wardHp, amount);
+            e.wardHp -= took;
+            amount -= took;
+            if (host != null) host.note(x.label + "'s " + e.spell + " ward takes " + took + " damage (" + e.wardHp + " left).");
+        } else if (e.wardDice > 0) {
+            int cut = 0, used = 0;
+            Random r = host != null ? host.rng() : new Random();
+            while (e.wardDice > 0 && cut < amount) {
+                cut += r.nextInt(Math.max(1, e.wardSides)) + 1;
+                e.wardDice--;
+                used++;
+            }
+            int took = Math.min(cut, amount);
+            amount -= took;
+            if (host != null) host.note(x.label + "'s " + e.spell + " ward spends " + used + "d" + e.wardSides + " and cuts " + took + " damage (" + e.wardDice + " dice left).");
+        }
+    }
+    return amount;
+}
+
+// ---------------- spell changes read by the host ----------------
+// A spell's damage die for its caster (Spell Damage Die: Foe Slayer's d10 Hunter's Mark); `sides` when nothing changes it
+static int spellDie(CombatPanel.Tok caster, String spell, String spellSource, int sides) {
+    if (caster == null) return sides;
+    Event ev = new Event(FeatureSchema.A_CAST).by(caster);
+    ev.spell = true;
+    ev.spellName = spell == null ? "" : spell;
+    ev.spellSource = spellSource == null ? "" : spellSource;
+    for (Mod m : mods(caster)) {
+        if (!is(m, FeatureSchema.F_META) || !has(m, FeatureSchema.V_SPELL_DIE)) continue;
+        List<String> names = FeatureSchema.sub(m.e, FeatureSchema.V_SPELL_DIE);
+        if (!names.isEmpty() && !names.contains(ev.spellName)) continue;
+        if (!live(m, null, ev)) continue;
+        sides = Math.max(sides, number(m.e, m.owner, m.lv));
+    }
+    return sides;
+}
+
+// Feet added to a spell's range (Increase Spell Range: Improved Elemental Fury); only spells with a range beyond Touch
+static int spellRangeBonus(CombatPanel.Tok caster, String spell, int spellLevel, String spellSource, int baseRange) {
+    if (caster == null || baseRange <= 5) return 0;
+    Event ev = new Event(FeatureSchema.A_CAST).by(caster);
+    ev.spell = true;
+    ev.spellName = spell == null ? "" : spell;
+    ev.spellLevel = spellLevel;
+    ev.cantrip = spellLevel == 0;
+    ev.spellSource = spellSource == null ? "" : spellSource;
+    int b = 0;
+    for (Mod m : mods(caster)) {
+        if (!is(m, FeatureSchema.F_META) || !has(m, FeatureSchema.V_SPELL_RANGE) || !live(m, null, ev)) continue;
+        b += Math.max(0, number(m.e, m.owner, m.lv));
+    }
+    return b;
+}
+
+// Stored Rolls: does the feature use one, and which numbers are left for it
+static boolean usesStoredRoll(ClassFeatures.Active a) {
+    for (Map<String, Object> e : effects(a)) if (FeatureSchema.F_REROLL.equals(e.get("type")) && FeatureSchema.values(e).contains(FeatureSchema.V_STORED_ROLL)) return true;
+    return false;
+}
+
+static List<Integer> storedRolls(CombatPanel.Tok t, ClassFeatures.Active a) {
+    List<Integer> l = t.featureRolls.get(poolKey(t, a));
+    return l == null ? Collections.<Integer>emptyList() : l;
+}
+
+// Does any of the feature's effects divide one total among creatures (targeting.split)?
+static boolean splits(ClassFeatures.Active a) {
+    for (Map<String, Object> e : effects(a)) if (CustomAssets.bool(FeatureSchema.map(e.get("targeting")), "split")) return true;
+    return false;
+}
+
+// Rolls the total a split effect divides (the host shows it before the player sets the shares)
+static int rollSplitTotal(Offer o) {
+    for (Map<String, Object> e : effects(o.a)) {
+        if (!CustomAssets.bool(FeatureSchema.map(e.get("targeting")), "split")) continue;
+        ClassFeatures.Dice d = ClassFeatures.Dice.of(e.get("dice"));
+        int lv = o.a.clsLevel;
+        o.splitTotal = d != null ? d.roll(host.rng(), o.owner.source, lv) : number(e, o.owner, lv);
+        return o.splitTotal;
+    }
+    return 0;
+}
 
 private static boolean eventRoll(Event ev) {
     return ev != null && (!ev.kind.isEmpty() || FeatureSchema.A_HP_CHANGE.equals(ev.type) || FeatureSchema.A_HP_VALUE.equals(ev.type) || FeatureSchema.A_HIT.equals(ev.type));
@@ -2603,6 +3041,7 @@ static void signal(CombatPanel.Tok from, int id, CombatPanel.Tok other, Event sr
     if (host == null) return;
     refill(from, FeatureSchema.RP_SIGNAL, id);
     Event ev = new Event(FeatureSchema.A_SIGNAL).by(from).at(other);
+    ev.src = src;
     ev.number = id;
     if (src != null) {
         ev.damageTypes.addAll(src.damageTypes);
@@ -2818,6 +3257,25 @@ static List<CombatSpells.Effect> extendable(CombatPanel.Tok t) {
 // The character as Combat reads it: ability score increases from always-on features (Primal Champion, Body and Mind:
 // Modify Ability / Stat · Ability Score) added to its scores (max 30), and its Hit Point maximum worked out again. The record
 // itself is returned when no feature raises a score (the sheet keeps the scores the player set).
+// The always-on ability score increases of a character's features, per ability: "Primal Champion +4 (max 30)"
+static Map<String, List<String>> featureStatSources(Map<?, ?> rec) {
+    Map<String, List<String>> out = new LinkedHashMap<>();
+    if (rec == null) return out;
+    for (ClassFeatures.Active a : ClassFeatures.active(rec)) {
+        if (!ClassFeatures.K_FEATURE.equals(a.f.kind) || a.f.json == null || !isPassive(a)) continue;
+        for (Map<String, Object> e : effects(a)) {
+            if (!FeatureSchema.F_STAT.equals(e.get("type")) || !FeatureSchema.values(e).contains(FeatureSchema.V_SCORE)) continue;
+            if (!FeatureSchema.sheetSafe(cond(a), e)) continue;
+            ClassFeatures.Amount am = ClassFeatures.Amount.of(e.get("amount"));
+            int n = am == null ? 0 : am.eval(rec, a.clsLevel);
+            for (String ab : FeatureSchema.abbrs(FeatureSchema.sub(e, FeatureSchema.V_SCORE))) {
+                out.computeIfAbsent(ab, k -> new ArrayList<>()).add(a.f.name + " " + (n >= 0 ? "+" : "") + n + " (max 30)");
+            }
+        }
+    }
+    return out;
+}
+
 static Map<?, ?> withFeatureStats(Map<?, ?> rec) {
     if (rec == null) return null;
     Map<String, Integer> plus = new LinkedHashMap<>();
@@ -2928,7 +3386,8 @@ static boolean automated(String type, List<String> vals) {
     switch (type) {
         case FeatureSchema.F_SUMMON: return false;
         case FeatureSchema.F_META:
-            for (String v : vals) if (!FeatureSchema.V_ADD_MOD_DMG.equals(v) && !FeatureSchema.V_AUTO_SAVE.equals(v)) return false;
+            for (String v : vals) if (!FeatureSchema.V_ADD_MOD_DMG.equals(v) && !FeatureSchema.V_AUTO_SAVE.equals(v)
+                    && !FeatureSchema.V_SPELL_DIE.equals(v) && !FeatureSchema.V_SPELL_RANGE.equals(v)) return false;
             return true;
         case FeatureSchema.F_STAT:
             return !vals.contains("Carrying Capacity");

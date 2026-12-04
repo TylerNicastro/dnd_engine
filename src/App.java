@@ -1267,7 +1267,8 @@ public class App {
         String lineage = CharacterStorage.recStr(rec, "lineage");
         Integer levelObj = CharacterStorage.recInt(rec, "level");
         int level = levelObj != null ? levelObj : 1;
-        Map<String, Integer> stats = CharacterStorage.recStatsMap(rec);
+        Map<?, ?> shown = FeatureRuntime.withFeatureStats(rec); // ability scores raised by class features (Primal Champion), for display
+        Map<String, Integer> stats = CharacterStorage.recStatsMap(shown);
         int profBonus = GameData.proficiencyBonus(level);
         Set<String> skillProfs = CharacterStorage.recSkillProficiencies(rec);
         Set<String> saveProfs = ClassData.saveProficiencies(rec); // the class's, plus features (Slippery Mind, Disciplined Survivor)
@@ -1281,12 +1282,12 @@ public class App {
 
         int dexMod = GameData.abilityModifier(stats.getOrDefault("DEX", 10));
         int wisMod = GameData.abilityModifier(stats.getOrDefault("WIS", 10));
-        int passivePerception = 10 + ClassFeatures.skillBonus(rec, "Perception"); // includes Expertise / Jack of All Trades
-        Integer hp = CharacterStorage.recInt(rec, "hp");
+        int passivePerception = 10 + ClassFeatures.skillBonus(shown, "Perception"); // includes Expertise / Jack of All Trades
+        Integer hp = CharacterStorage.recInt(shown, "hp");
         Integer speed = CharacterStorage.recInt(rec, "speed");
         Integer gold = CharacterStorage.recInt(rec, "gold");
         List<String> equipment = CharacterStorage.recList(rec, "equipment");
-        int ac = WeaponRules.armorClass(rec); // a shield only counts while held (hand system)
+        int ac = WeaponRules.armorClass(shown); // a shield only counts while held (hand system)
 
         String lineageSuffix = lineage.isEmpty() ? "" : " (" + lineage + ")";
         String classText;
@@ -1429,6 +1430,7 @@ public class App {
                     Integer inc = CharacterStorage.featStatIncreases(f).get(stat);
                     if (inc != null) rows.add(row("Includes " + f.get("name"), "+" + inc));
                 }
+                for (String src : FeatureRuntime.featureStatSources(rec).getOrDefault(stat, Collections.<String>emptyList())) rows.add(row("Includes class feature", src));
                 showInfoOverlay(abilityStrip, fullName + " (" + stat + ")", "Ability score", GameData.STAT_INFO.get(stat), rows);
             }));
         }
@@ -1484,7 +1486,7 @@ public class App {
             boolean expert = prof && expertiseSources.containsKey(skill);
             String ability = GameData.SKILL_ABILITY.get(skill);
             int abilityMod = GameData.abilityModifier(stats.getOrDefault(ability, 10));
-            int mod = ClassFeatures.skillBonus(rec, skill); // proficiency, Expertise, Jack of All Trades, Divine / Primal Order
+            int mod = ClassFeatures.skillBonus(shown, skill); // proficiency, Expertise, Jack of All Trades, Divine / Primal Order
             int orderBonus = ClassFeatures.orderSkillBonus(rec, skill);
             skillRows.add(clickable(sheetProfRow(prof, signed(mod), skill + (expert ? " ★" : ""), ability, skillIdx++ % 2 == 1), () -> {
                 List<String[]> rows = new ArrayList<>();
@@ -1587,8 +1589,8 @@ public class App {
             else if (unheldShield) rows.add(row("Shield (not held)", "+0: put it in a hand under Hands & Attacks"));
             if (SpeciesTraits.acBonus(rec) > 0) rows.add(row("Integrated Protection (Warforged)", "+" + SpeciesTraits.acBonus(rec)));
             String unarmoredFrom = ClassFeatures.unarmoredAcSource(rec);
-            if (!unarmoredFrom.isEmpty() && ClassFeatures.unarmoredAc(rec) > bestBody) {
-                rows.add(row("Unarmored Defense", unarmoredFrom + " = " + ClassFeatures.unarmoredAc(rec) + " (replaces " + bestBody + ")"));
+            if (!unarmoredFrom.isEmpty() && ClassFeatures.unarmoredAc(shown) > bestBody) {
+                rows.add(row("Unarmored Defense", unarmoredFrom + " = " + ClassFeatures.unarmoredAc(shown) + " (replaces " + bestBody + ")"));
             }
             if (WeaponRules.hasStyle(rec, "Defense") && ClassFeatures.wearsArmor(rec)) rows.add(row("Defense fighting style (wearing armor)", "+1"));
             rows.add(row("Armor Class", String.valueOf(ac)));

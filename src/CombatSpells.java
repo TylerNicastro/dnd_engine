@@ -535,6 +535,7 @@ static final class Effect {
     List<Map<String, Object>> fx = new ArrayList<>(), ends = new ArrayList<>();
     String key = "";
     int lv = 1, mark, anyEnds = -1;
+    int wardHp, wardMax, wardDice, wardSides; // a ward (FeatureSchema.F_WARD): Hit Points it absorbs, or dice it rolls to cut damage
     Map<String, Integer> base = new LinkedHashMap<>();
 
     boolean lasting() {
@@ -624,6 +625,8 @@ static final class Effect {
             if (lv != 1) f.put("lv", lv);
             if (mark != 0) f.put("mark", mark);
             if (anyEnds >= 0) f.put("anyEnds", anyEnds);
+            if (wardMax > 0 || wardHp > 0) { f.put("wardHp", wardHp); f.put("wardMax", wardMax); }
+            if (wardDice > 0) { f.put("wardDice", wardDice); f.put("wardSides", wardSides); }
             if (!base.isEmpty()) f.put("base", new LinkedHashMap<String, Object>(base));
             m.put("feature", f);
         }
@@ -693,6 +696,10 @@ static final class Effect {
             e.lv = CustomAssets.intVal(f, "lv", 1);
             e.mark = CustomAssets.intVal(f, "mark", 0);
             e.anyEnds = CustomAssets.intVal(f, "anyEnds", -1);
+            e.wardHp = CustomAssets.intVal(f, "wardHp", 0);
+            e.wardMax = CustomAssets.intVal(f, "wardMax", 0);
+            e.wardDice = CustomAssets.intVal(f, "wardDice", 0);
+            e.wardSides = CustomAssets.intVal(f, "wardSides", 0);
             e.base = CombatPanel.intMap(f.get("base"));
         }
         return e;

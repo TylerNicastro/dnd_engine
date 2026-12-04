@@ -2667,7 +2667,8 @@
           "name": "Reckless Attack",
           "description": "When you make your first attack roll on your turn, you can attack recklessly: you have Advantage on attack rolls using Strength until the start of your next turn, but attack rolls against you have Advantage during that time.",
           "uses": {
-            "limited": false
+            "limited": false,
+            "ask": true
           },
           "duration": {
             "type": "Until Start of Next Turn",
@@ -2949,19 +2950,24 @@
         {
           "level": 9,
           "name": "Brutal Strike",
-          "description": "If you use Reckless Attack, you can forgo Advantage on one Strength-based attack roll on your turn (it can't have Disadvantage). If it hits, the target takes an extra 1d10 damage of the weapon's type and you cause a Brutal Strike effect (pick it when it hits: Forceful Blow, Hamstring Blow; Staggering Blow and Sundering Blow from level 13). From level 17 you can cause two effects, each adding 1d10.",
+          "description": "If you use Reckless Attack, you can forgo any Advantage on one Strength-based attack roll of your choice on your turn (it mustn't have Disadvantage). If it hits, the target takes an extra 1d10 damage of the weapon's type (2d10 from level 17) and you cause one Brutal Strike effect of your choice (two different ones from level 17).",
           "uses": {
             "limited": true,
             "max": {
               "kind": "By class level",
               "table": [0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,2,2,2,2]
             },
-            "cost": 1,
+            "cost": 0,
             "replenish": [
               {
-                "when": ["Start of Your Turn"]
+                "when": ["Signal ID Received","Start of Your Turn"],
+                "subNums": {
+                  "Signal ID Received": 102
+                }
               }
-            ]
+            ],
+            "oncePerTurn": true,
+            "ask": true
           },
           "duration": {
             "type": "Permanent / Passive",
@@ -2970,12 +2976,100 @@
           },
           "activations": [
             {
-              "type": "Passive"
+              "type": "Roll to Hit",
+              "timing": "Start of",
+              "who": {
+                "values": ["Self"]
+              }
             }
           ],
           "magical": false,
-          "condition": [],
-          "effects": [],
+          "condition": [
+            {
+              "type": "Under Effect",
+              "values": ["Feature"],
+              "who": {
+                "values": ["Self"]
+              },
+              "subs": {
+                "Feature": ["Reckless Attack"]
+              }
+            },
+            {
+              "op": "AND"
+            },
+            {
+              "type": "Attack / Spell Type",
+              "values": ["Attack Using Ability"],
+              "subs": {
+                "Attack Using Ability": ["Strength (STR)"]
+              }
+            },
+            {
+              "op": "AND"
+            },
+            {
+              "type": "Turn / Round",
+              "values": ["Their Turn"],
+              "who": {
+                "values": ["Self"]
+              }
+            },
+            {
+              "op": "AND"
+            },
+            {
+              "op": "NOT"
+            },
+            {
+              "type": "Advantage / Disadvantage",
+              "values": ["Has Disadvantage"],
+              "who": {
+                "values": ["Self"]
+              }
+            }
+          ],
+          "effects": [
+            {
+              "type": "Modify Roll / DC",
+              "values": ["Cancel Advantage"],
+              "duration": "Instantaneous",
+              "who": {
+                "values": ["Self"]
+              }
+            },
+            {
+              "type": "Deal Damage",
+              "dice": {
+                "count": {
+                  "kind": "By class level",
+                  "table": [0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,2,2,2,2]
+                },
+                "die": {
+                  "kind": "Fixed number",
+                  "value": 10
+                }
+              },
+              "duration": "Instantaneous",
+              "values": ["Same as Weapon / Trigger"],
+              "who": {
+                "values": ["Target"]
+              },
+              "resolve": "If the roll succeeds (hits)"
+            },
+            {
+              "type": "Emit Signal ID",
+              "amount": {
+                "kind": "Fixed number",
+                "value": 102
+              },
+              "who": {
+                "values": ["Self"]
+              },
+              "duration": "Instantaneous",
+              "resolve": "If the roll succeeds (hits)"
+            }
+          ],
           "choice": {
             "kind": "Options (defined on this feature)",
             "count": {
@@ -2989,78 +3083,15 @@
                 "kind": "Feature",
                 "activations": [
                   {
-                    "type": "Roll to Hit",
-                    "timing": "After",
-                    "outcome": "Success",
+                    "type": "Signal ID Received",
+                    "number": 102,
                     "who": {
                       "values": ["Self"]
                     }
                   }
                 ],
-                "condition": [
-                  {
-                    "type": "Under Effect",
-                    "values": ["Feature"],
-                    "who": {
-                      "values": ["Self"]
-                    },
-                    "subs": {
-                      "Feature": ["Reckless Attack"]
-                    }
-                  },
-                  {
-                    "op": "AND"
-                  },
-                  {
-                    "type": "Attack / Spell Type",
-                    "values": ["Attack Using Ability"],
-                    "subs": {
-                      "Attack Using Ability": ["Strength (STR)"]
-                    }
-                  },
-                  {
-                    "op": "AND"
-                  },
-                  {
-                    "type": "Turn / Round",
-                    "values": ["Their Turn"],
-                    "who": {
-                      "values": ["Self"]
-                    }
-                  },
-                  {
-                    "op": "AND"
-                  },
-                  {
-                    "op": "NOT"
-                  },
-                  {
-                    "type": "Advantage / Disadvantage",
-                    "values": ["Has Disadvantage"],
-                    "who": {
-                      "values": ["Self"]
-                    }
-                  }
-                ],
+                "condition": [],
                 "effects": [
-                  {
-                    "type": "Deal Damage",
-                    "dice": {
-                      "count": {
-                        "kind": "Fixed number",
-                        "value": 1
-                      },
-                      "die": {
-                        "kind": "Fixed number",
-                        "value": 10
-                      }
-                    },
-                    "duration": "Instantaneous",
-                    "values": ["Same as Weapon / Trigger"],
-                    "who": {
-                      "values": ["Target"]
-                    }
-                  },
                   {
                     "type": "Forced Movement / Teleport",
                     "values": ["Push Away"],
@@ -3087,7 +3118,9 @@
                 "uses": {
                   "limited": true,
                   "pool": "Brutal Strike",
-                  "cost": 1
+                  "cost": 1,
+                  "oncePerTurn": true,
+                  "ask": true
                 },
                 "duration": {
                   "type": "Instantaneous",
@@ -3101,78 +3134,15 @@
                 "kind": "Feature",
                 "activations": [
                   {
-                    "type": "Roll to Hit",
-                    "timing": "After",
-                    "outcome": "Success",
+                    "type": "Signal ID Received",
+                    "number": 102,
                     "who": {
                       "values": ["Self"]
                     }
                   }
                 ],
-                "condition": [
-                  {
-                    "type": "Under Effect",
-                    "values": ["Feature"],
-                    "who": {
-                      "values": ["Self"]
-                    },
-                    "subs": {
-                      "Feature": ["Reckless Attack"]
-                    }
-                  },
-                  {
-                    "op": "AND"
-                  },
-                  {
-                    "type": "Attack / Spell Type",
-                    "values": ["Attack Using Ability"],
-                    "subs": {
-                      "Attack Using Ability": ["Strength (STR)"]
-                    }
-                  },
-                  {
-                    "op": "AND"
-                  },
-                  {
-                    "type": "Turn / Round",
-                    "values": ["Their Turn"],
-                    "who": {
-                      "values": ["Self"]
-                    }
-                  },
-                  {
-                    "op": "AND"
-                  },
-                  {
-                    "op": "NOT"
-                  },
-                  {
-                    "type": "Advantage / Disadvantage",
-                    "values": ["Has Disadvantage"],
-                    "who": {
-                      "values": ["Self"]
-                    }
-                  }
-                ],
+                "condition": [],
                 "effects": [
-                  {
-                    "type": "Deal Damage",
-                    "dice": {
-                      "count": {
-                        "kind": "Fixed number",
-                        "value": 1
-                      },
-                      "die": {
-                        "kind": "Fixed number",
-                        "value": 10
-                      }
-                    },
-                    "duration": "Instantaneous",
-                    "values": ["Same as Weapon / Trigger"],
-                    "who": {
-                      "values": ["Target"]
-                    }
-                  },
                   {
                     "type": "Modify Speed",
                     "values": ["Walking Speed"],
@@ -3190,7 +3160,9 @@
                 "uses": {
                   "limited": true,
                   "pool": "Brutal Strike",
-                  "cost": 1
+                  "cost": 1,
+                  "oncePerTurn": true,
+                  "ask": true
                 },
                 "duration": {
                   "type": "Instantaneous",
@@ -3200,13 +3172,12 @@
               },
               {
                 "name": "Staggering Blow",
-                "description": "Level 13. The target has Disadvantage on its next saving throw, and it can't make Opportunity Attacks until the start of your next turn.",
+                "description": "Level 13. The target has Disadvantage on the next saving throw it makes, and it can't make Opportunity Attacks until the start of your next turn.",
                 "kind": "Feature",
                 "activations": [
                   {
-                    "type": "Roll to Hit",
-                    "timing": "After",
-                    "outcome": "Success",
+                    "type": "Signal ID Received",
+                    "number": 102,
                     "who": {
                       "values": ["Self"]
                     }
@@ -3214,44 +3185,9 @@
                 ],
                 "condition": [
                   {
-                    "type": "Under Effect",
-                    "values": ["Feature"],
-                    "who": {
-                      "values": ["Self"]
-                    },
-                    "subs": {
-                      "Feature": ["Reckless Attack"]
-                    }
-                  },
-                  {
-                    "op": "AND"
-                  },
-                  {
-                    "type": "Attack / Spell Type",
-                    "values": ["Attack Using Ability"],
-                    "subs": {
-                      "Attack Using Ability": ["Strength (STR)"]
-                    }
-                  },
-                  {
-                    "op": "AND"
-                  },
-                  {
-                    "type": "Turn / Round",
-                    "values": ["Their Turn"],
-                    "who": {
-                      "values": ["Self"]
-                    }
-                  },
-                  {
-                    "op": "AND"
-                  },
-                  {
-                    "op": "NOT"
-                  },
-                  {
-                    "type": "Advantage / Disadvantage",
-                    "values": ["Has Disadvantage"],
+                    "type": "Level",
+                    "cmp": ">=",
+                    "number": 13,
                     "who": {
                       "values": ["Self"]
                     }
@@ -3259,30 +3195,13 @@
                 ],
                 "effects": [
                   {
-                    "type": "Deal Damage",
-                    "dice": {
-                      "count": {
-                        "kind": "Fixed number",
-                        "value": 1
-                      },
-                      "die": {
-                        "kind": "Fixed number",
-                        "value": 10
-                      }
-                    },
-                    "duration": "Instantaneous",
-                    "values": ["Same as Weapon / Trigger"],
-                    "who": {
-                      "values": ["Target"]
-                    }
-                  },
-                  {
                     "type": "Modify Roll / DC",
                     "values": ["Saving Throw","Disadvantage"],
                     "duration": "Until Start of Next Turn",
                     "who": {
                       "values": ["Target"]
-                    }
+                    },
+                    "next": true
                   },
                   {
                     "type": "Prevent / Negate Effect",
@@ -3297,7 +3216,9 @@
                 "uses": {
                   "limited": true,
                   "pool": "Brutal Strike",
-                  "cost": 1
+                  "cost": 1,
+                  "oncePerTurn": true,
+                  "ask": true
                 },
                 "duration": {
                   "type": "Instantaneous",
@@ -3311,9 +3232,8 @@
                 "kind": "Feature",
                 "activations": [
                   {
-                    "type": "Roll to Hit",
-                    "timing": "After",
-                    "outcome": "Success",
+                    "type": "Signal ID Received",
+                    "number": 102,
                     "who": {
                       "values": ["Self"]
                     }
@@ -3321,68 +3241,15 @@
                 ],
                 "condition": [
                   {
-                    "type": "Under Effect",
-                    "values": ["Feature"],
-                    "who": {
-                      "values": ["Self"]
-                    },
-                    "subs": {
-                      "Feature": ["Reckless Attack"]
-                    }
-                  },
-                  {
-                    "op": "AND"
-                  },
-                  {
-                    "type": "Attack / Spell Type",
-                    "values": ["Attack Using Ability"],
-                    "subs": {
-                      "Attack Using Ability": ["Strength (STR)"]
-                    }
-                  },
-                  {
-                    "op": "AND"
-                  },
-                  {
-                    "type": "Turn / Round",
-                    "values": ["Their Turn"],
-                    "who": {
-                      "values": ["Self"]
-                    }
-                  },
-                  {
-                    "op": "AND"
-                  },
-                  {
-                    "op": "NOT"
-                  },
-                  {
-                    "type": "Advantage / Disadvantage",
-                    "values": ["Has Disadvantage"],
+                    "type": "Level",
+                    "cmp": ">=",
+                    "number": 13,
                     "who": {
                       "values": ["Self"]
                     }
                   }
                 ],
                 "effects": [
-                  {
-                    "type": "Deal Damage",
-                    "dice": {
-                      "count": {
-                        "kind": "Fixed number",
-                        "value": 1
-                      },
-                      "die": {
-                        "kind": "Fixed number",
-                        "value": 10
-                      }
-                    },
-                    "duration": "Instantaneous",
-                    "values": ["Same as Weapon / Trigger"],
-                    "who": {
-                      "values": ["Target"]
-                    }
-                  },
                   {
                     "type": "Modify Roll / DC",
                     "values": ["Attack Roll"],
@@ -3395,6 +3262,7 @@
                     "who": {
                       "values": ["Target"]
                     },
+                    "next": true,
                     "when": [
                       {
                         "op": "NOT"
@@ -3413,7 +3281,9 @@
                 "uses": {
                   "limited": true,
                   "pool": "Brutal Strike",
-                  "cost": 1
+                  "cost": 1,
+                  "oncePerTurn": true,
+                  "ask": true
                 },
                 "duration": {
                   "type": "Instantaneous",

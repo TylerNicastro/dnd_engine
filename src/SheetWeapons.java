@@ -65,7 +65,7 @@ static JPanel handsAttacksCard(Map<?, ?> rec, Consumer<Map<String, Object>> onSa
     cap.setAlignmentX(Component.LEFT_ALIGNMENT);
     content.add(cap);
     content.add(Box.createRigidArea(new Dimension(0, 3)));
-    List<WeaponRules.Attack> attacks = WeaponRules.characterAttacks(rec);
+    List<WeaponRules.Attack> attacks = WeaponRules.characterAttacks(FeatureRuntime.withFeatureStats(rec)); // to-hit and damage with feature-raised scores (Primal Champion)
     int per = WeaponRules.attacksPerAction(rec);
     boolean alt = false;
     for (WeaponRules.Attack a : attacks) {

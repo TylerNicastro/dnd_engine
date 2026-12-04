@@ -23,6 +23,7 @@ import java.util.List;
 // Saved on the character record (CharacterStorage.carryOverProgression keeps both on wizard edits):
 //   featureUses    : {"Barbarian:Rages": 1}           uses SPENT per pool (pool key = class + ":" + owning feature / resource)
 //   featureChoices : {"Rogue:Expertise": [skills]}    picks made on the sheet (Expertise, Fighting Style, Metamagic...)
+//   featureRolls   : {"Wizard:Portent Dice": [17, 4]} numbers left in Stored Rolls pools (rolled on the rests that refill them)
 // Combat copies the uses left when a token is placed and at Start Combat (Tok.featureUses) and never writes back.
 class ClassFeatures {
 
@@ -30,8 +31,9 @@ class ClassFeatures {
 static final String K_FEATURE = "Feature", K_ASI = "ASI / Feat", K_LIST = "Magic List Unlock", K_SUBCLASS = "Subclass Choice";
 static final String[] KINDS = {K_FEATURE, K_ASI, K_LIST, K_SUBCLASS};
 // Class Resources (not an ability kind: the class editor's Resources tab). They join a character's features as pool owners.
-static final String K_RESOURCE = "Resource", R_VALUE = "Value", R_DICE = "Dice";
-static final String[] RESOURCE_TYPES = {R_VALUE, R_DICE};
+static final String K_RESOURCE = "Resource", R_VALUE = "Value", R_DICE = "Dice", R_ROLLS = "Stored Rolls";
+// Stored Rolls: dice rolled whenever it replenishes, kept as numbers (featureRolls) that features use instead of a d20 (Portent)
+static final String[] RESOURCE_TYPES = {R_VALUE, R_DICE, R_ROLLS};
 static final String L_CHOOSE = "Spells it can choose from", L_ALWAYS = "Always prepared", L_ARCANUM = "One spell of a set level, once per Long Rest";
 static final String[] LIST_MODES = {L_CHOOSE, L_ALWAYS, L_ARCANUM};
 // ---- activation ----
@@ -263,7 +265,9 @@ static final class Amount {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("kind", kind);
         switch (kind) {
-            case A_MOD: case A_SCORE: m.put("ability", ability); break;
+            case A_MOD: m.put("ability", ability); if (mult > 1) m.put("mult", mult); break;
+            case A_SCORE: m.put("ability", ability); break;
+            case A_PB: case A_HALF: if (mult > 1) m.put("mult", mult); break;
             case A_LEVEL: case A_SPEED: m.put("mult", mult); break;
             case A_SLOT: m.put("mult", mult); m.put("value", value); break;
             case A_TABLE: {
@@ -281,13 +285,13 @@ static final class Amount {
     int eval(Map<?, ?> rec, int clsLevel) {
         int lv = Math.max(1, Math.min(20, clsLevel));
         switch (kind) {
-            case A_PB: return GameData.proficiencyBonus(rec == null ? lv : CharacterStorage.recLevel(rec));
+            case A_PB: return GameData.proficiencyBonus(rec == null ? lv : CharacterStorage.recLevel(rec)) * Math.max(1, mult);
             case A_MOD: {
                 int mod = rec == null ? 0 : GameData.abilityModifier(CharacterStorage.recStatsMap(rec).getOrDefault(ability, 10));
-                return Math.max(1, mod);
+                return Math.max(1, mod) * Math.max(1, mult);
             }
             case A_LEVEL: return lv * mult;
-            case A_HALF: return (lv + 1) / 2;
+            case A_HALF: return (lv + 1) / 2 * Math.max(1, mult);
             case A_TABLE: return table[lv - 1];
             case A_SCORE: return rec == null ? 10 : CharacterStorage.recStatsMap(rec).getOrDefault(ability, 10);
             case A_SPEED: case A_HALF_SPEED: {
@@ -302,14 +306,14 @@ static final class Amount {
     // "2", "Proficiency Bonus", "CHA modifier (min 1)", "5 × class level", "2 / 3 / 4 by class level"
     String text() {
         switch (kind) {
-            case A_PB: return "Proficiency Bonus";
-            case A_MOD: return ability + " modifier (min 1)";
+            case A_PB: return (mult > 1 ? mult + " × " : "") + "Proficiency Bonus";
+            case A_MOD: return (mult > 1 ? mult + " × " : "") + ability + " modifier (min 1)";
             case A_LEVEL: return mult > 1 ? mult + " × class level" : "class level";
-            case A_HALF: return "half class level (round up)";
+            case A_HALF: return (mult > 1 ? mult + " × " : "") + "half class level (round up)";
             case A_SCORE: return ability + " score";
             case A_SPEED: return mult > 1 ? mult + " × your Speed" : "your Speed";
             case A_HALF_SPEED: return "half your Speed";
-            case A_SLOT: return (value != 0 ? value + " + " : "") + "the spell slot's level";
+            case A_SLOT: return (value != 0 ? value + " + " : "") + (mult > 1 ? mult + " × " : "") + "the spell slot's level";
             case A_TABLE: {
                 StringBuilder sb = new StringBuilder();
                 int prev = Integer.MIN_VALUE;
@@ -377,6 +381,7 @@ static class Dice {
     Amount count = Amount.fixed(1), die = Amount.fixed(6);
     String ability = "";
     boolean addLevel, addHalfLevel; // + class level, or + half class level (round down)
+    int levelMult = 1;              // the class level added that many times (Arcane Ward: 2 × level)
     boolean addPb;                  // + Proficiency Bonus
     int bonus;
 
@@ -392,6 +397,7 @@ static class Dice {
         d.ability = Arrays.asList(ABILITIES).contains(ab) ? ab : "";
         d.addLevel = CustomAssets.bool(m, "addLevel");
         d.addHalfLevel = CustomAssets.bool(m, "addHalfLevel");
+        d.levelMult = Math.max(1, CustomAssets.intVal(m, "levelMult", 1));
         d.addPb = CustomAssets.bool(m, "addPb");
         d.bonus = CustomAssets.intVal(m, "bonus", 0);
         return d;
@@ -403,6 +409,7 @@ static class Dice {
         m.put("die", die.toJson());
         if (!ability.isEmpty()) m.put("ability", ability);
         if (addLevel) m.put("addLevel", true);
+        if (addLevel && levelMult > 1) m.put("levelMult", levelMult);
         if (addHalfLevel) m.put("addHalfLevel", true);
         if (addPb) m.put("addPb", true);
         if (bonus != 0) m.put("bonus", bonus);
@@ -418,7 +425,7 @@ static class Dice {
     int sides(Map<?, ?> rec, int lv) { return Math.max(1, die.eval(rec, lv)); }
 
     int flat(Map<?, ?> rec, int lv) {
-        int f = bonus + (addLevel ? Math.max(1, lv) : 0) + (addHalfLevel ? Math.max(1, lv) / 2 : 0);
+        int f = bonus + (addLevel ? Math.max(1, lv) * Math.max(1, levelMult) : 0) + (addHalfLevel ? Math.max(1, lv) / 2 : 0);
         if (!ability.isEmpty() && rec != null) f += GameData.abilityModifier(CharacterStorage.recStatsMap(rec).getOrDefault(ability, 10));
         if (addPb) f += GameData.proficiencyBonus(rec == null ? Math.max(1, lv) : CharacterStorage.recLevel(rec));
         return f;
@@ -432,7 +439,7 @@ static class Dice {
             String s = A_FIXED.equals(die.kind) ? String.valueOf(die.value) : "(" + die.text() + ")";
             if (!(A_FIXED.equals(count.kind) && count.value == 0)) sb.append(c).append("d").append(s);
             if (!ability.isEmpty()) sb.append(sb.length() > 0 ? " + " : "").append(ability).append(" modifier");
-            if (addLevel) sb.append(sb.length() > 0 ? " + " : "").append("class level");
+            if (addLevel) sb.append(sb.length() > 0 ? " + " : "").append(levelMult > 1 ? levelMult + " × class level" : "class level");
             if (addHalfLevel) sb.append(sb.length() > 0 ? " + " : "").append("half class level");
             if (addPb) sb.append(sb.length() > 0 ? " + " : "").append("Proficiency Bonus");
             if (bonus != 0) sb.append(sb.length() > 0 ? (bonus > 0 ? " + " : " − ") : "").append(Math.abs(bonus));
@@ -518,6 +525,11 @@ static final class Feature {
     // creature form choices (C_FORM): allowed creature types, max CR (an Amount of indexes into CHALLENGE_RATINGS), Fly Speed from this level
     List<String> formTypes = new ArrayList<>();
     Amount maxCr;
+    // an Options choice made each time the feature is used in combat (choice.pickWhen = PICK_USE): every option joins the
+    // character's features, and Combat keeps the one in force per token (Tok.featurePicks); repickLevel: from this class level
+    // the pick can change at the start of each of the owner's turns while the feature lasts (0 = never)
+    boolean pickUse;
+    int repickLevel;
     int flyFrom;
     // schema extras (FeatureSchema): what the engine reads beyond the fields above, and what it only shows
     boolean magical, concentration, perTurn;
@@ -526,7 +538,7 @@ static final class Feature {
     List<Map<String, Object>> condition = new ArrayList<>(), endCondition = new ArrayList<>();
     List<String> triggers = new ArrayList<>(), logged = new ArrayList<>();
     // a Class Resource (kind K_RESOURCE): a value or a number of dice of a size (die, by class level)
-    boolean dice;
+    boolean dice, rolls;             // rolls: Stored Rolls (rolled on replenish, kept in featureRolls)
     Amount die;
 
     boolean hasEffect() {
@@ -578,8 +590,10 @@ static Feature resource(Map<?, ?> m) {
     f.uses = Amount.of(m.get("max"));
     if (f.uses == null) f.uses = Amount.fixed(1);
     f.dice = R_DICE.equals(CustomAssets.str(m, "type"));
-    f.die = f.dice ? Amount.of(m.get("die")) : null;
+    f.rolls = R_ROLLS.equals(CustomAssets.str(m, "type"));
+    f.die = f.dice || f.rolls ? Amount.of(m.get("die")) : null;
     if (f.dice && f.die == null) f.die = Amount.fixed(6);
+    if (f.rolls && f.die == null) f.die = Amount.fixed(20);
     f.replenish = FeatureSchema.rules(m.get("replenish"));
     f.recharge = FeatureSchema.rechargeText(f.replenish);
     return f;
@@ -591,6 +605,8 @@ private static void parseChoice(Map<?, ?> m, Feature f) {
     String k = CustomAssets.str(e, "kind");
     if (C_DIVINE_ORDER.equals(k) || C_PRIMAL_ORDER.equals(k)) k = C_OPTIONS; // older name
     f.choiceKind = Arrays.asList(CHOICE_KINDS).contains(k) ? k : C_NONE;
+    f.pickUse = C_OPTIONS.equals(f.choiceKind) && FeatureSchema.PICK_USE.equals(CustomAssets.str(e, "pickWhen"));
+    f.repickLevel = f.pickUse && "Turn Start".equals(CustomAssets.str(e, "repick")) ? Math.max(1, CustomAssets.intVal(e, "repickLevel", 1)) : 0;
     if (e.get("items") instanceof List) {
         for (Object o : (List<?>) e.get("items")) {
             if (!(o instanceof Map)) continue;
@@ -857,7 +873,12 @@ private static void addActive(List<Active> out, Map<?, ?> rec, Feature f, String
     out.add(a);
     if (!C_OPTIONS.equals(f.choiceKind)) return;
     List<Feature> items = optionItems(f);
-    for (String pick : choices(rec, a)) {
+    List<String> picks = choices(rec, a);
+    if (f.pickUse) { // chosen in combat: every option is available
+        picks = new ArrayList<>();
+        for (Feature it : items) picks.add(it.name);
+    }
+    for (String pick : picks) {
         for (Feature it : items) {
             if (!it.name.equalsIgnoreCase(pick)) continue;
             Active o = new Active();
@@ -919,6 +940,51 @@ static void setUsed(Map<String, Object> rec, String key, int used) {
     rec.put("featureUses", m);
 }
 
+// ---------------- Stored Rolls (a Class Resource of type R_ROLLS: Portent) ----------------
+// The record keeps the numbers left per pool: featureRolls {"Wizard:Portent Dice": [17, 4]}. Combat copies them (Tok.featureRolls).
+static Map<String, List<Integer>> rollsMap(Object o) {
+    Map<String, List<Integer>> out = new LinkedHashMap<>();
+    if (!(o instanceof Map)) return out;
+    for (Map.Entry<?, ?> en : ((Map<?, ?>) o).entrySet()) {
+        List<Integer> l = new ArrayList<>();
+        if (en.getValue() instanceof List) for (Object v : (List<?>) en.getValue()) if (v instanceof Number) l.add(((Number) v).intValue());
+        out.put(String.valueOf(en.getKey()), l);
+    }
+    return out;
+}
+
+static Map<String, Object> rollsJson(Map<String, List<Integer>> m) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    for (Map.Entry<String, List<Integer>> en : m.entrySet()) out.put(en.getKey(), new ArrayList<Object>(en.getValue()));
+    return out;
+}
+
+// The stored numbers each Stored Rolls pool has left (as many as its uses left). Pools never rolled yet (a new character)
+// are rolled now on this copy.
+static Map<String, List<Integer>> rollsLeft(Map<?, ?> rec, Random rng) {
+    Map<String, List<Integer>> saved = rollsMap(rec.get("featureRolls")), out = new LinkedHashMap<>();
+    for (Active a : active(rec)) {
+        if (!a.f.rolls || !a.f.hasUses()) continue;
+        int left = usesLeft(rec, a);
+        List<Integer> l = new ArrayList<>(saved.getOrDefault(a.key(), Collections.<Integer>emptyList()));
+        while (l.size() > left) l.remove(l.size() - 1);
+        int sides = Math.max(2, a.f.die == null ? 20 : a.f.die.eval(rec, a.clsLevel));
+        while (l.size() < left) l.add(rng.nextInt(sides) + 1);
+        out.put(a.key(), l);
+    }
+    return out;
+}
+
+// After a rest: a Long Rest rolls every Stored Rolls pool anew; a shorter refill rolls only the uses it gave back
+static void rerollStored(Map<String, Object> rec, boolean longRest, Random rng) {
+    Map<String, List<Integer>> saved = rollsMap(rec.get("featureRolls"));
+    if (longRest) saved.clear();
+    rec.put("featureRolls", rollsJson(saved));
+    Map<String, List<Integer>> now = rollsLeft(rec, rng);
+    if (now.isEmpty()) rec.remove("featureRolls");
+    else rec.put("featureRolls", rollsJson(now));
+}
+
 // Short Rest: Short-Rest pools refill, "one back" pools regain one, Pact Magic slots return. Long Rest: everything.
 static void rest(Map<String, Object> rec, boolean longRest) {
     List<Active> all = active(rec);
@@ -937,6 +1003,7 @@ static void rest(Map<String, Object> rec, boolean longRest) {
         rec.remove("spellSlotsUsed");
         rec.remove("freeCastsUsed");
     }
+    rerollStored(rec, longRest, new Random());
     // features that act when a rest ends (Font of Inspiration, Sorcerous Restoration, Natural Recovery...)
     FeatureRuntime.restTriggers(rec, longRest);
 }

@@ -296,6 +296,7 @@ static void carryOverProgression(Map<?, ?> oldRec, Map<String, Object> newRec) {
     if (oldRec.get("hands") != null) newRec.put("hands", oldRec.get("hands"));
     // Class feature trackers (ClassFeatures): uses spent and picks made on the sheet (Expertise, Fighting Style...)
     if (oldRec.get("featureUses") != null) newRec.put("featureUses", oldRec.get("featureUses"));
+    if (oldRec.get("featureRolls") != null) newRec.put("featureRolls", oldRec.get("featureRolls")); // Stored Rolls (Portent)
     if (oldRec.get("featureChoices") instanceof Map) {
         Map<String, Object> picks = new LinkedHashMap<>();
         for (Map.Entry<?, ?> en : ((Map<?, ?>) oldRec.get("featureChoices")).entrySet()) {

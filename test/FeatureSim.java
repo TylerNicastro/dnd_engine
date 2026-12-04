@@ -48,6 +48,7 @@ int deal(CombatPanel.Tok target, int amount, CombatPanel.Tok source, List<String
     if (pre.negate) amount = 0;
     if (pre.halve) amount /= 2;
     amount = Math.max(0, amount - pre.reduce);
+    amount = FeatureRuntime.absorbWard(target, amount);
     if (amount <= 0) return 0;
     int absorbed = Math.min(target.tempHp, amount);
     target.tempHp -= absorbed;
@@ -62,7 +63,7 @@ int deal(CombatPanel.Tok target, int amount, CombatPanel.Tok source, List<String
             if (zero.stayAt >= 0) break;
             FeatureRuntime.apply(o);
         }
-        if (zero.stayAt > 0) target.hp = Math.min(target.maxHp, zero.stayAt);
+        if (zero.stayAt > 0) target.hp = Math.max(target.hp, Math.min(target.maxHp, zero.stayAt));
     }
     FeatureRuntime.count(target, FeatureSchema.V_TOOK_DAMAGE);
     if (target.hp == 0) {
@@ -191,6 +192,7 @@ public void endConcentration(CombatPanel.Tok t, String why) {
 
 public FeatureRuntime.SaveResult save(CombatPanel.Tok who, String ability, int dc, CombatPanel.Tok source) {
     FeatureRuntime.RollMods m = FeatureRuntime.saveMods(who, ability, source, "save");
+    FeatureRuntime.spendOnce(m);
     int a = d20(), b = d20();
     int nat = m.adv && !m.dis ? Math.max(a, b) : m.dis && !m.adv ? Math.min(a, b) : a;
     nat = Math.max(nat, m.min);
@@ -296,6 +298,7 @@ boolean attack(CombatPanel.Tok att, CombatPanel.Tok target, WeaponRules.Attack a
         ev.cantrip = true;
     }
     FeatureRuntime.RollMods fm = isSpell ? FeatureRuntime.spellAttackMods(att, target, atk, src, true) : FeatureRuntime.attackMods(att, target, atk, false, false);
+    FeatureRuntime.spendOnce(fm);
     if (!target.conditions.contains("Unconscious") && !ally(att, target)) FeatureRuntime.count(att, FeatureSchema.V_ATTACKED);
     if (att == active && !reaction) att.turnActions.add("Attack");
     ev.adv = (fm.adv || forceAdv) && !fm.dis;
@@ -339,6 +342,7 @@ boolean attack(CombatPanel.Tok att, CombatPanel.Tok target, WeaponRules.Attack a
     ev.success = h;
     ev.crit = h && (ev.natural >= critMin || CombatConditions.incapacitated(target.conditions));
     ev.timing = FeatureRuntime.T_AFTER;
+    FeatureRuntime.settle(ev); // effects that waited for the result (Brutal Strike)
     List<FeatureRuntime.Offer> after = new ArrayList<>(FeatureRuntime.offersFor(ev));
     if (h) {
         ev.type = FeatureSchema.A_DAMAGE;
@@ -415,6 +419,7 @@ boolean check(CombatPanel.Tok who, String skill, int dc) {
     String ab = CombatActions.abilityOf(skill);
     boolean prof = CharacterStorage.recSkillProficiencies(who.source).contains(skill);
     FeatureRuntime.RollMods m = FeatureRuntime.checkMods(who, ab, skill, prof);
+    FeatureRuntime.spendOnce(m);
     int a = d20(), b = d20();
     int nat = m.adv && !m.dis ? Math.max(a, b) : m.dis && !m.adv ? Math.min(a, b) : a;
     nat = Math.max(nat, m.min);

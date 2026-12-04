@@ -691,6 +691,11 @@ private static final class ChoicePart extends Part {
     final MultiUI formTypes;
     final CrUI maxCr;
     final JSpinner flyFrom;
+    // Options: picked on the sheet, or each time the feature is used in combat (with an optional change at each turn start)
+    final JComboBox<String> pickWhen = combo(FeatureSchema.PICK_WHEN);
+    final JCheckBox repick = check("The pick can change at the start of each of the owner's turns while it lasts, from class level");
+    final JSpinner repickLevel;
+    final JPanel pickPanel = new JPanel();
 
     ChoicePart(ClassFeatures.Feature f) {
         super("Choice", "Something the player picks (Options you define here, Expertise, a Fighting Style, Metamagic, Wild Shape forms...)", !ClassFeatures.C_NONE.equals(f.choiceKind));
@@ -708,6 +713,14 @@ private static final class ChoicePart extends Part {
         formTypes = new MultiUI(Arrays.asList(CustomAssets.CREATURE_TYPES), f.formTypes.isEmpty() && f.maxCr == null ? Collections.singletonList("Beast") : f.formTypes, 4);
         maxCr = new CrUI(f.maxCr != null ? f.maxCr : ClassFeatures.Amount.fixed(ClassFeatures.crIndex("1/4")));
         flyFrom = AssetLibraryPanel.spinner(f.flyFrom, 0, 21);
+        pickWhen.setSelectedItem(f.pickUse ? FeatureSchema.PICK_USE : FeatureSchema.PICK_SHEET);
+        repick.setSelected(f.repickLevel > 0);
+        repickLevel = AssetLibraryPanel.spinner(Math.max(1, f.repickLevel), 1, 20);
+        pickPanel.setLayout(new BoxLayout(pickPanel, BoxLayout.Y_AXIS));
+        pickPanel.setOpaque(false);
+        pickPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        pickPanel.add(row(muted("Chosen"), pickWhen, help("Each time the feature is used: Combat asks which option when it's used (Starry Form's constellation), and every option is available; the sheet doesn't ask.")));
+        pickPanel.add(row(repick, repickLevel));
         formPanel.setLayout(new BoxLayout(formPanel, BoxLayout.Y_AXIS));
         formPanel.setOpaque(false);
         formPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -717,6 +730,7 @@ private static final class ChoicePart extends Part {
         formPanel.add(row(muted("Forms with a Fly Speed from class level"), flyFrom, help("0 = always allowed, 21 = never. Wild Shape: 8.")));
         add(row(muted("The player chooses"), kind));
         add(row(muted("How many"), count.panel));
+        add(pickPanel);
         add(itemsPanel);
         add(formPanel);
         add(optsCaption);
@@ -727,6 +741,7 @@ private static final class ChoicePart extends Part {
             boolean forms = ClassFeatures.C_FORM.equals(k), options = ClassFeatures.C_OPTIONS.equals(k);
             formPanel.setVisible(forms);
             itemsPanel.setVisible(options);
+            pickPanel.setVisible(options);
             // forms are limited by type / CR / Fly Speed instead of a list of a hundred creatures; Options define their own
             optsCaption.setVisible(!forms && !options);
             optsHolder.setVisible(!forms && !options);
@@ -746,7 +761,16 @@ private static final class ChoicePart extends Part {
         String k = String.valueOf(kind.getSelectedItem());
         e.put("kind", k);
         e.put("count", count.value().toJson());
-        if (ClassFeatures.C_OPTIONS.equals(k)) e.put("items", items.value.get());
+        if (ClassFeatures.C_OPTIONS.equals(k)) {
+            e.put("items", items.value.get());
+            if (FeatureSchema.PICK_USE.equals(pickWhen.getSelectedItem())) {
+                e.put("pickWhen", FeatureSchema.PICK_USE);
+                if (repick.isSelected()) {
+                    e.put("repick", "Turn Start");
+                    e.put("repickLevel", repickLevel.getValue());
+                }
+            }
+        }
         else if (opts != null && !opts.value().isEmpty()) e.put("options", new ArrayList<Object>(opts.value()));
         if (ClassFeatures.C_FORM.equals(k)) {
             e.put("formTypes", new ArrayList<Object>(formTypes.value()));
@@ -865,7 +889,8 @@ static final class AmountUI {
         Runnable sync = () -> {
             String k = String.valueOf(kind.getSelectedItem());
             (die ? dieCombo : value).setVisible(ClassFeatures.A_FIXED.equals(k));
-            boolean lvl = ClassFeatures.A_LEVEL.equals(k) && !die;
+            boolean lvl = (ClassFeatures.A_LEVEL.equals(k) || ClassFeatures.A_MOD.equals(k) || ClassFeatures.A_PB.equals(k) || ClassFeatures.A_HALF.equals(k)
+                    || ClassFeatures.A_SPEED.equals(k) || ClassFeatures.A_SLOT.equals(k)) && !die; // shows the × multiplier
             times.setVisible(lvl);
             mult.setVisible(lvl);
             ability.setVisible(ClassFeatures.A_MOD.equals(k));
@@ -898,6 +923,7 @@ static final class DiceUI {
     final AmountUI count, die;
     final JComboBox<String> ability = combo(ClassFeatures.DICE_ABILITIES);
     final JCheckBox level = check("+ class level"), half = check("+ half class level"), pb = check("+ Proficiency Bonus");
+    final JSpinner levelMult;
     final JSpinner bonus;
 
     DiceUI(ClassFeatures.Dice d) {
@@ -907,6 +933,9 @@ static final class DiceUI {
         die = new AmountUI(d.die, true);
         ability.setSelectedItem(d.ability);
         level.setSelected(d.addLevel);
+        levelMult = AssetLibraryPanel.spinner(Math.max(1, d.levelMult), 1, 10);
+        levelMult.setPreferredSize(new Dimension(52, 30));
+        levelMult.setToolTipText("How many times the class level is added (2 = twice your level)");
         half.setSelected(d.addHalfLevel);
         pb.setSelected(d.addPb);
         bonus = AssetLibraryPanel.spinner(d.bonus, -50, 100);
@@ -914,7 +943,7 @@ static final class DiceUI {
         panel.add(row(muted("Number of dice"), count.panel));
         panel.add(row(muted("Die"), die.panel));
         panel.add(row(muted("+ modifier of"), ability, muted("+"), bonus));
-        panel.add(row(level, half, pb));
+        panel.add(row(level, muted("×"), levelMult, half, pb));
     }
 
     ClassFeatures.Dice value() {
@@ -923,6 +952,7 @@ static final class DiceUI {
         d.die = die.value();
         d.ability = String.valueOf(ability.getSelectedItem());
         d.addLevel = level.isSelected();
+        d.levelMult = (Integer) levelMult.getValue();
         d.addHalfLevel = half.isSelected();
         d.addPb = pb.isSelected();
         d.bonus = (Integer) bonus.getValue();

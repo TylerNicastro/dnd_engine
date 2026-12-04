@@ -173,6 +173,49 @@ private static JComponent usesRow(Map<?, ?> rec, ClassFeatures.Active owner, int
         ClassFeatures.setUsed(work, owner.key(), max - Math.max(0, Math.min(max, n)));
         onSave.accept(work);
     };
+    if (owner.f.rolls) {
+        // Stored Rolls (Portent): the numbers kept from the last rest that refilled it; click one to use it
+        Map<String, List<Integer>> saved = ClassFeatures.rollsMap(rec.get("featureRolls"));
+        List<Integer> vals = saved.get(owner.key());
+        if (vals == null) {
+            JButton roll = Tokens.smallButton("Roll " + left + "d" + (owner.f.die == null ? 20 : owner.f.die.eval(rec, owner.clsLevel)),
+                    "Roll the stored numbers now (each rest that refills " + owner.f.name + " rolls them anew)");
+            roll.addActionListener(e -> {
+                Map<String, Object> work = App.recCopy(rec);
+                work.put("featureRolls", ClassFeatures.rollsJson(ClassFeatures.rollsLeft(work, new Random())));
+                onSave.accept(work);
+            });
+            row.add(roll);
+            return row;
+        }
+        for (int i = 0; i < vals.size(); i++) {
+            int idx = i;
+            JLabel chip = new JLabel(String.valueOf(vals.get(i)));
+            chip.setOpaque(true);
+            chip.setBackground(App.SHEET_CARD);
+            chip.setForeground(App.GOLD);
+            chip.setFont(new Font("SansSerif", Font.BOLD, 12));
+            chip.setBorder(BorderFactory.createCompoundBorder(new LineBorder(App.SHEET_BORDER, 1, true), new EmptyBorder(1, 7, 1, 7)));
+            chip.setToolTipText("A stored roll: click to use it (it replaces a d20 roll and is used up)");
+            App.clickable(chip, () -> App.showConfirmOverlay(chip, "Use the stored " + vals.get(idx) + "?",
+                    "It replaces one d20 roll and is used up.", "Use it", () -> {
+                        Map<String, Object> work = App.recCopy(rec);
+                        Map<String, List<Integer>> m = ClassFeatures.rollsMap(work.get("featureRolls"));
+                        List<Integer> l = new ArrayList<>(m.getOrDefault(owner.key(), Collections.<Integer>emptyList()));
+                        if (idx < l.size()) l.remove(idx);
+                        m.put(owner.key(), l);
+                        work.put("featureRolls", ClassFeatures.rollsJson(m));
+                        ClassFeatures.setUsed(work, owner.key(), max - Math.max(0, left - 1));
+                        onSave.accept(work);
+                    }));
+            row.add(chip);
+        }
+        JLabel of = new JLabel("  " + vals.size() + " / " + max + " stored");
+        of.setForeground(App.TEXT_MUTED);
+        of.setFont(new Font("SansSerif", Font.PLAIN, 11));
+        row.add(of);
+        return row;
+    }
     if (max <= 12 && !owner.f.spendAny) {
         for (int i = 0; i < max; i++) {
             boolean filled = i < left;
@@ -230,6 +273,25 @@ private static JComponent choiceRow(Map<?, ?> rec, ClassFeatures.Active a, Consu
     row.setAlignmentX(Component.LEFT_ALIGNMENT);
     List<String> picks = ClassFeatures.choices(rec, a);
     int count = ClassFeatures.choiceCount(rec, a);
+    if (a.f.pickUse) {
+        // chosen each time it's used (in Combat): every option is listed, nothing to pick here
+        picks = FeatureRuntime.pickOptions(a);
+        JLabel note = new JLabel("Chosen each time it's used" + (a.f.repickLevel > 0 ? " (can change at each turn's start from level " + a.f.repickLevel + ")" : "") + ":");
+        note.setForeground(App.TEXT_MUTED);
+        note.setFont(new Font("SansSerif", Font.PLAIN, 11));
+        row.add(note);
+        for (String p : picks) {
+            JLabel chip = new JLabel(p);
+            chip.setOpaque(true);
+            chip.setBackground(App.SHEET_CARD);
+            chip.setForeground(App.TEXT_LIGHT);
+            chip.setFont(new Font("SansSerif", Font.PLAIN, 11));
+            chip.setBorder(BorderFactory.createCompoundBorder(new LineBorder(App.SHEET_BORDER, 1, true), new EmptyBorder(2, 7, 2, 7)));
+            App.clickable(chip, () -> App.showInfoOverlay(chip, p, a.f.name, ClassFeatures.optionInfo(a.f, p), null));
+            row.add(chip);
+        }
+        return row;
+    }
     for (String p : picks) {
         JLabel chip = new JLabel(p);
         chip.setOpaque(true);
