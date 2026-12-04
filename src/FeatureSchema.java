@@ -171,7 +171,7 @@ static final String V_DMG_TYPE = "Damage Type", V_SAME_DAMAGE = "Same as Weapon 
         V_NO_ARMOR = "No Armor (Unarmored)", V_SHIELD = "Shield", V_HEAVY = "Heavy Armor", V_FINESSE = "Finesse Weapon", V_RANGED = "Ranged Weapon",
         V_MELEE_ATTACK = "Melee Weapon Attack", V_HAS_ADV = "Has Advantage", V_TOOK_DAMAGE = "Took Damage", V_ATTACKED = "Attacked an Enemy",
         V_FORCED_SAVE = "Forced an Enemy to Save", V_EXTENDED = "Used a Bonus Action to Extend",
-        V_STRAIGHT = "Moved in a Straight Line", V_MOVEMENT = "Movement",
+        V_STRAIGHT = "Moved in a Straight Line", V_TOWARD = "Moved Toward Target", V_MOVEMENT = "Movement",
         // added with the combat runtime (FeatureRuntime)
         V_UNARMED_STRIKE = "Unarmed Strike", V_FREE_MOVE = "Move Without Provoking", V_NO_ADV = "Cancel Advantage",
         V_FORCE_HIT = "Turn a Miss Into a Hit", V_REFILL_TO = "Refill Up To", V_STAY_UP = "Drop to HP Instead of 0",
@@ -228,8 +228,8 @@ static {
     act(A_DIES, "BXO", CREATURE_TYPES, "When a creature of these types drops to 0 Hit Points (B = the creature that drops).");
     act(A_CAST, "LBRO", none, "When a spell is cast.");
     act(A_REST, "XB", new String[]{"Short Rest", "Long Rest"}, "When a rest ends (the sheet's Short / Long Rest buttons run it).");
-    act(A_MOVE, "LBO", none, "When a creature moves.");
-    act(A_PROXIMITY, "NXLBO", new String[]{"Enter", "Exit"}, "When a creature comes within (or leaves) N feet of you.");
+    act(A_MOVE, "BO", none, "After a creature completes voluntary movement.");
+    act(A_PROXIMITY, "NXBO", new String[]{"Enter", "Exit"}, "After a creature comes within (or leaves) N feet of you.");
     act(A_RES_CHANGE, "XLN", RESOURCES, "When a resource goes up or down (by N or more).");
     act(A_RES_VALUE, "XLN", RESOURCES, "When a resource reaches N.");
     act(A_HP_CHANGE, "LNBXO", new String[]{"Temporary", "Normal", V_HP_DAMAGE, V_HP_HEALED}, "When Hit Points change (by N or more). "
@@ -258,7 +258,8 @@ static {
     cond(C_LIGHT, "XB", new String[]{"Bright Light", "Dim Light", "Darkness", "Magical Darkness"}, "The light the creature is in.");
     cond(C_VIS, "XB", new String[]{"Clear / Unobscured", "Lightly Obscured", "Heavily Obscured", "Hidden / Unseen", "Has Line of Sight"}, "What can be seen.");
     cond(C_MOVE, "XB", new String[]{"Standing", "Moving", "Flying", "Swimming", "Climbing", "Burrowing", "Mounted", "Prone", "[CN]" + V_STRAIGHT,
-            "Adjacent to Ally (within 5 ft)", "No Other Creatures Within 5 ft"}, "How the creature is moving or placed. A straight line takes a distance in feet.");
+            V_TOWARD, "Adjacent to Ally (within 5 ft)", "No Other Creatures Within 5 ft"},
+            "How the creature is moving or placed. A straight line takes a distance in feet; Moved Toward Target checks whether the mover ended closer to its target.");
     cond(C_DIST, "NCB", null, "Distance in feet between two creatures (pick both).");
     cond(C_ADV, "XB", new String[]{V_HAS_ADV, "Has Disadvantage", "Neither (Normal Roll)"}, "The roll's Advantage state.");
     cond(C_ENV, "X", new String[]{"Difficult Terrain", "Underwater", "Arctic", "Coast", "Desert", "Forest", "Grassland", "Mountain", "Swamp", "Underdark"}, "Where it happens.");

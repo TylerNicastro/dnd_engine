@@ -88,7 +88,7 @@ static final class Event {
     int spellLevel;
     final List<String> damageTypes = new ArrayList<>();
     int natural, total, dc, number, amount, hpBefore, hpAfter;
-    boolean adv, dis, success, crit, hasOutcome;
+    boolean adv, dis, success, crit, hasOutcome, movedToward;
     boolean halfOnSuccess;           // a save that halves damage on a success (Evasion reads it as Roll: Half Damage on Success)
     // what features did to it (the host reads these back)
     int bonus, acBonus, reduce, setNatural = -1, minNatural, scoreMin, rerollBonus, stayAt = -1;
@@ -623,6 +623,8 @@ private static boolean on(String type, Map<String, Object> e, List<String> vals,
                     case "Flying": if (speedOf(x, FeatureSchema.V_FLY) > 0) return true; break;
                     case "Swimming": if (host != null && host.terrain(x, "Underwater")) return true; break;
                     case FeatureSchema.V_STRAIGHT: if (cmp(x.straightFt, subCmp(e, v), FeatureSchema.subNum(e, v, 5))) return true; break;
+                    case FeatureSchema.V_TOWARD: if (c.ev != null && FeatureSchema.A_MOVE.equals(c.ev.type)
+                            && x == c.ev.actor && c.ev.movedToward) return true; break;
                     case "Adjacent to Ally (within 5 ft)":
                         if (host != null) for (CombatPanel.Tok o : host.creatures()) {
                             if (o != x && alive(o) && ally(o, x) && !CombatConditions.incapacitated(o.conditions) && host.distance(o, x) <= 5) return true;
@@ -1725,6 +1727,8 @@ static Map<String, Object> trigger(CombatPanel.Tok owner, ClassFeatures.Active a
             if (!tm.equals(ev.timing)) continue;
         }
         Map<String, Object> w = FeatureSchema.map(act.get("who"));
+        if ((FeatureSchema.A_MOVE.equals(type) || FeatureSchema.A_PROXIMITY.equals(type))
+                && owner != ev.actor && owner != ev.target) continue;
         if (!matches(FeatureSchema.values(w), w, owner, ev.actor) && !(FeatureSchema.A_ROUND.equals(type) || FeatureSchema.A_COMBAT_END.equals(type))) continue;
         if (act.containsKey("at")) {
             Map<String, Object> at = FeatureSchema.map(act.get("at"));
@@ -1767,6 +1771,70 @@ static Map<String, Object> trigger(CombatPanel.Tok owner, ClassFeatures.Active a
         return act;
     }
     return null;
+}
+
+// Movement is an event for the mover and each creature it moved relative to. This lets a feature's
+// conditions inspect that creature as its Target without offering the same feature more than once.
+static List<Offer> fireMove(CombatPanel.Tok mover) {
+    return fireMove(mover, Collections.<CombatPanel.Tok, int[]>emptyMap());
+}
+
+static List<Offer> fireMove(CombatPanel.Tok mover, Map<CombatPanel.Tok, int[]> startPositions) {
+    if (host == null || mover == null) return Collections.emptyList();
+    List<CombatPanel.Tok> others = new ArrayList<>(host.creatures());
+    others.remove(mover);
+    if (others.isEmpty()) others.add(null);
+    List<Offer> found = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    for (CombatPanel.Tok other : others) {
+        Event ev = new Event(FeatureSchema.A_MOVE).by(mover).at(other);
+        int[] from = startPositions.get(mover), otherFrom = startPositions.get(other);
+        if (from != null && otherFrom != null) {
+            int before = CombatPanel.distanceBetweenAt(from[0], from[1], mover.size, otherFrom[0], otherFrom[1], other.size);
+            int after = CombatPanel.distanceBetweenAt(mover.x, mover.y, mover.size, other.x, other.y, other.size);
+            ev.movedToward = after < before;
+        }
+        remember(ev);
+        for (Offer o : offersFor(ev)) {
+            String key = o.owner.uid + "|" + o.a.key();
+            if (seen.add(key)) found.add(o);
+        }
+    }
+    List<Offer> asked = new ArrayList<>();
+    for (Offer o : found) {
+        if (o.auto) apply(o);
+        else asked.add(o);
+    }
+    return asked;
+}
+
+// Fire Proximity Change only when a configured distance threshold is crossed by one of its two creatures.
+static List<Offer> proximityChanges(CombatPanel.Tok mover, CombatPanel.Tok other, int before, int after) {
+    if (host == null || mover == null || other == null || mover == other || before == after) return Collections.emptyList();
+    Set<Integer> thresholds = new LinkedHashSet<>();
+    addProximityThresholds(thresholds, mover);
+    addProximityThresholds(thresholds, other);
+    List<Offer> out = new ArrayList<>();
+    for (int n : thresholds) {
+        String direction = before > n && after <= n ? "Enter" : before <= n && after > n ? "Exit" : "";
+        if (direction.isEmpty()) continue;
+        Event ev = new Event(FeatureSchema.A_PROXIMITY).by(mover).at(other);
+        ev.number = n;
+        ev.enterExit = direction;
+        out.addAll(fire(ev));
+    }
+    return out;
+}
+
+private static void addProximityThresholds(Set<Integer> out, CombatPanel.Tok t) {
+    for (ClassFeatures.Active a : features(t)) {
+        for (Map<String, Object> act : acts(a)) {
+            if (FeatureSchema.A_PROXIMITY.equals(CustomAssets.str(act, "type"))) {
+                int n = CustomAssets.intVal(act, "number", 0);
+                if (n > 0) out.add(n);
+            }
+        }
+    }
 }
 
 // Every feature `ev` triggers, as offers (auto ones are applied by fire())

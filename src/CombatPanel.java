@@ -1564,18 +1564,22 @@ private int[] reachAnchorFor(int cx, int cy, double fx, double fy) {
 // token shakes, and it may make an opportunity attack; then the movement carries on (or stops if the mover drops).
 private void moveActiveTo(int ax, int ay, int cost) {
     Tok mover = active;
+    Map<Tok, int[]> startPositions = positions();
     List<int[]> path = reachPath(ax, ay);
     moveLeft = Math.max(0, moveLeft - cost);
-    // class features read how far it moved this turn, and how far in a straight line
-    mover.movedFt += cost;
+    // Track actual movement as the animation advances, so an interrupted path only counts the steps taken.
+    int[] stepCosts = new int[path.size()], straightAt = new int[path.size()];
+    int drag = draggingExtra(mover) ? 2 : 1;
     int run = 0, pdx = 9, pdy = 9;
     for (int s = 1; s < path.size(); s++) {
         int dx = path.get(s)[0] - path.get(s - 1)[0], dy = path.get(s)[1] - path.get(s - 1)[1];
         run = dx == pdx && dy == pdy ? run + 5 : 5;
         pdx = dx;
         pdy = dy;
+        stepCosts[s] = (difficultAt(path.get(s)[0], path.get(s)[1], mover.size) ? 10 : 5) * drag;
+        straightAt[s] = run;
     }
-    mover.straightFt = run;
+    mover.straightFt = 0;
     mover.turnActions.add("Move");
     // hide the range overlay while sliding
     moveMode = false;
@@ -1584,7 +1588,7 @@ private void moveActiveTo(int ax, int ay, int cost) {
     animating = true;
     setStatus(mover.label + " moves " + cost + " ft.");
     refreshSide();
-    animateStep(mover, path, 0, cost, new HashSet<>());
+    animateStep(mover, path, 0, cost, stepCosts, straightAt, startPositions, new HashSet<>());
 }
 
 // Anchors from the active creature's square to (ax, ay), following the movement search's predecessors
@@ -1603,7 +1607,40 @@ private List<int[]> reachPath(int ax, int ay) {
 }
 
 private static int distanceAt(Tok a, int bx, int by, int bsize) {
-    return Math.max(gapCells(a.x, a.size, bx, bsize), gapCells(a.y, a.size, by, bsize)) * 5;
+    return distanceBetweenAt(a.x, a.y, a.size, bx, by, bsize);
+}
+
+static int distanceBetweenAt(int ax, int ay, int aSize, int bx, int by, int bSize) {
+    return Math.max(gapCells(ax, aSize, bx, bSize), gapCells(ay, aSize, by, bSize)) * 5;
+}
+
+private Map<Tok, int[]> positions() {
+    Map<Tok, int[]> out = new LinkedHashMap<>();
+    for (Tok t : tokens) out.put(t, new int[]{t.x, t.y});
+    return out;
+}
+
+private List<FeatureRuntime.Offer> proximityOffers(Map<Tok, int[]> before, Tok primaryMover) {
+    List<FeatureRuntime.Offer> out = new ArrayList<>();
+    List<Tok> creatures = new ArrayList<>(before.keySet());
+    for (int i = 0; i < creatures.size(); i++) {
+        Tok a = creatures.get(i);
+        int[] ap = before.get(a);
+        for (int j = i + 1; j < creatures.size(); j++) {
+            Tok b = creatures.get(j);
+            int[] bp = before.get(b);
+            boolean aMoved = a.x != ap[0] || a.y != ap[1];
+            boolean bMoved = b.x != bp[0] || b.y != bp[1];
+            if (!aMoved && !bMoved) continue;
+            int was = distanceBetweenAt(ap[0], ap[1], a.size, bp[0], bp[1], b.size);
+            int now = distanceAt(a, b.x, b.y, b.size);
+            if (was == now) continue;
+            Tok actor = primaryMover == a || primaryMover == b ? primaryMover : aMoved ? a : b;
+            Tok other = actor == a ? b : a;
+            out.addAll(FeatureRuntime.proximityChanges(actor, other, was, now));
+        }
+    }
+    return out;
 }
 
 private static boolean hasMelee(Tok t) {
@@ -1611,9 +1648,10 @@ private static boolean hasMelee(Tok t) {
     return false;
 }
 
-private void animateStep(Tok mover, List<int[]> path, int i, int cost, Set<Tok> asked) {
+private void animateStep(Tok mover, List<int[]> path, int i, int cost, int[] stepCosts, int[] straightAt,
+                         Map<Tok, int[]> startPositions, Set<Tok> asked) {
     if (i >= path.size() - 1 || mover.down() || !tokens.contains(mover)) {
-        finishMove(mover, cost, i < path.size() - 1);
+        finishMove(mover, cost, i < path.size() - 1, i > 0, startPositions);
         return;
     }
     int[] from = path.get(i), to = path.get(i + 1);
@@ -1632,7 +1670,7 @@ private void animateStep(Tok mover, List<int[]> path, int i, int cost, Set<Tok> 
                 Runnable resume = () -> {
                     e.alert = false;
                     board.repaint();
-                    animateStep(mover, path, i, cost, asked); // re-check this step for the next enemy, then slide on
+                    animateStep(mover, path, i, cost, stepCosts, straightAt, startPositions, asked); // re-check this step for the next enemy, then slide on
                 };
                 setStatus(mover.label + " is leaving " + e.label + "'s reach: opportunity attack?");
                 afterDelay(220, () -> shake(e, () -> offerOpportunityAttack(mover, e, resume)));
@@ -1642,23 +1680,30 @@ private void animateStep(Tok mover, List<int[]> path, int i, int cost, Set<Tok> 
     }
     slide(mover, from, to, () -> {
         boolean wasGreased = greaseUnder(mover) != null;
+        Map<Tok, int[]> previous = positions();
         if (freeStep) mover.freeMove = Math.max(0, mover.freeMove - 5);
         mover.x = to[0];
         mover.y = to[1];
+        mover.movedFt += stepCosts[i + 1];
+        mover.straightFt = straightAt[i + 1];
         dragGrappled(mover, to[0] - from[0], to[1] - from[1]);
         CombatSpells.Zone g = greaseUnder(mover);
         if (g != null && !wasGreased && !asked.contains(mover)) {
             asked.add(mover); // one Grease save per move
             queueGreaseSave(mover, g, "enters the grease");
         }
-        animateStep(mover, path, i + 1, cost, asked);
+        List<FeatureRuntime.Offer> offers = proximityOffers(previous, mover);
+        Runnable next = () -> animateStep(mover, path, i + 1, cost, stepCosts, straightAt, startPositions, asked);
+        if (offers.isEmpty()) next.run();
+        else presentOffers(offers, next);
     });
 }
 
-private void finishMove(Tok mover, int cost, boolean interrupted) {
+private void finishMove(Tok mover, int cost, boolean interrupted, boolean moved, Map<Tok, int[]> startPositions) {
     animating = false;
     mover.drawX = Double.NaN;
     mover.drawY = Double.NaN;
+    if (moved) queueOffers(FeatureRuntime.fireMove(mover, startPositions));
     if (interrupted && mover.down()) setStatus(mover.label + " drops to 0 HP; the movement stops.");
     else if (active == mover) {
         setMoveMode(moveLeft > 0 && !mover.down());
@@ -9210,8 +9255,10 @@ public void move(Tok t, Tok from, String how, int ft) {
         for (int i = 0; i < steps; i++) {
             if (FeatureSchema.V_PULL.equals(how) && distanceFt(t, from) <= 5) break;
             if (!canStep(t, t.x, t.y, dx, dy) || !fits(t, t.size, t.x + dx, t.y + dy, true)) break;
+            Map<Tok, int[]> previous = positions();
             t.x += dx;
             t.y += dy;
+            queueOffers(proximityOffers(previous, t));
             moved++;
         }
         if (moved > 0) note(t.label + " is " + (FeatureSchema.V_PULL.equals(how) ? "pulled " : "pushed ") + moved * 5 + " ft.");
@@ -11069,9 +11116,11 @@ private class Board extends JComponent {
         if (teleporting != null) { // a class feature's teleport: the picked square
             Tok tp = teleporting;
             if (inMap(cx, cy) && teleportOk(tp, cx, cy)) {
+                Map<Tok, int[]> previous = positions();
                 tp.x = cx;
                 tp.y = cy;
                 teleporting = null;
+                queueOffers(proximityOffers(previous, tp));
                 setStatus(tp.label + " teleports.");
                 persistSoon();
                 refreshAll();

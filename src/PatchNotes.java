@@ -7,6 +7,8 @@ import java.awt.*;
 class PatchNotes {
 
 static final String[][] NOTES = {
+    {"2026-12-04", "Movement & proximity triggers",
+        "Combat: Move activations now fire after voluntary movement, and Proximity Change activations fire when a creature crosses the selected distance. Proximity is checked step by step, including forced movement and teleports. Conditions can check that the mover ended closer to its target."},
     {"2026-12-03", "Class features in Combat",
         "Combat now runs class and subclass abilities from their builder parts, for official and homebrew classes alike: every activation (Active, turn start / end, rolls to hit, damage, checks, saves, conditions gained or lost, Hit Point changes, deaths, spells cast, rests, signals), condition block and effect is handled generically, so a new homebrew ability works without any extra setup.",
         "Abilities that cost nothing are applied on their own; reactions and abilities with limited uses are offered at the right moment (before or after the d20, when hit, when a save fails...), with a target picker when they affect other creatures.",

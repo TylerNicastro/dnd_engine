@@ -31,14 +31,15 @@ Run it from the project folder so it can find `spells.json`, `weapons.json`, `be
 
 ### Browser
 
-The web version uses [CheerpJ](https://cheerpj.com/) to run the same Java code in the browser.
+The web version uses [CheerpJ](https://cheerpj.com/) to run the same Java code in the browser. From the repository root:
 
 ```bash
-bash web/build.sh        # or: powershell web\build.ps1
-cd web && python3 -m http.server 8000
+bash web/build.sh        # rebuild the browser app from src/
+cd web
+python3 -m http.server 8000
 ```
 
-Then open http://localhost:8000/. In the browser, your data is stored locally in your browser's storage; use **Backup & Restore** on the app's main menu to export or import a JSON backup. Pushes to `main` are deployed to GitHub Pages automatically (`.github/workflows/pages.yml`).
+Then open http://localhost:8000/. Re-run the build command after changing Java source; the server serves the generated `web/dnd_engine.jar`, not `src/` directly. In the browser, your data is stored locally in your browser's storage; use **Backup & Restore** on the app's main menu to export or import a JSON backup. Pushes to `main` are deployed to GitHub Pages automatically (`.github/workflows/pages.yml`).
 
 ## Project layout
 
